@@ -69,6 +69,9 @@ public final class Xr {
                   xr models                                  live model list with thinking levels
                   xr start --model <provider/id> --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
+                           [--ide auto|require|off]  auto (default): IDE tools when the project's .mcp.json has an
+                                                     idea-facade4j entry and IntelliJ is ready, else a warning;
+                                                     require: fail when IntelliJ is not ready; off: no IDE tools
                   xr impl  (same flags as start; --max-time defaults to 90m)
                            an implementation session: may edit the project, never commits
                   xr chore [--model <agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
@@ -77,13 +80,13 @@ public final class Xr {
                            checks: HEAD and branch unchanged, only listed files changed, acceptance exits 0 (exit 1 if not)
                   xr agy-models                              live agy model list
                   xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
-                  xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m]
+                  xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|off]
                                              (--thinking changes effort for this and later turns; same model;
                                               a review stays a review, an impl session stays an impl session)
                   xr status [<review-id>]
                   xr result [<review-id>] [--turn N]
                   xr list
-                  XR_NO_IDE=1 xr start|impl|ask ...          skip the IntelliJ preflight (docs-only work, no IDE tools)
+                  XR_NO_IDE=1 xr start|impl|ask ...          same as --ide off (docs-only work, no IDE tools)
                   xr facade [--project <abs dir>] <tool> [<json args>]   one IdeaFacade4J call (find, symbol, diagnostics, test, ...)
                 review-id defaults to the most recent review.""");
     }
@@ -117,18 +120,19 @@ public final class Xr {
         }
         checkOmpFlags();
         var resolved = ModelCatalog.load().resolve(model, thinking);
-        IntelliJ.preflight(project);
+        var mode = requestedIde(f, Ide.AUTO);
+        var ide = ideOn(mode, project);
         var brief = readArg(f.positional().getFirst(), true);
 
         var id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
         var runDir = STATE.resolve("runs").resolve(id);
         Files.createDirectories(runDir);
         Files.writeString(runDir.resolve("brief.md"), brief);
-        writeRunConfig(runDir, project, kind);
+        writeRunConfig(runDir, project, kind, ide);
 
-        var review = new Review(id, kind, resolved.id(), thinking, project.toString(), String.join(",", addDirs),
+        var review = new Review(id, kind, resolved.id(), thinking, project.toString(), String.join(",", addDirs), mode,
                 f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
-        return runTurn(review, 1, brief, thinking, f.get("max-time").orElse(review.defaultMaxTime()));
+        return runTurn(review, 1, brief, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
     }
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result
@@ -153,11 +157,11 @@ public final class Xr {
         Files.createDirectories(runDir);
         Files.writeString(runDir.resolve("brief.md"), brief);
         Chore.Baseline.capture(project).save(runDir);
-        writeRunConfig(runDir, project, "chore");
+        writeRunConfig(runDir, project, "chore", false);
 
-        var review = new Review(id, "chore", model, "-", project.toString(), "",
+        var review = new Review(id, "chore", model, "-", project.toString(), "", Ide.OFF,
                 f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
-        return runTurn(review, 1, brief, "-", f.get("max-time").orElse(review.defaultMaxTime()));
+        return runTurn(review, 1, brief, "-", f.get("max-time").orElse(review.defaultMaxTime()), false);
     }
 
     static void preflight(Flags f) throws IOException, InterruptedException {
@@ -255,7 +259,12 @@ public final class Xr {
             thinking = ModelCatalog.load().resolve(review.model(), f.get("thinking").get()).thinking().stream()
                     .filter(f.get("thinking").get()::equals).findFirst().orElseThrow();
         }
-        return runTurn(review, review.turns().size() + 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()));
+        if (f.get("ide").isPresent() && review.kind().equals("chore")) {
+            throw new UserError("a chore has no --ide: it runs in agy without IDE tools");
+        }
+        review = review.withIde(requestedIde(f, review.ide()));
+        var ide = !review.kind().equals("chore") && ideOn(review.ide(), Path.of(review.project()));
+        return runTurn(review, review.turns().size() + 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
     }
 
     static void status(Flags f) throws IOException {
@@ -270,7 +279,7 @@ public final class Xr {
         System.out.printf("project  %s%n", review.project());
         System.out.printf("session  %s%n", Optional.ofNullable(review.session()).orElse("-"));
         System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.state(), elapsed.toSeconds());
-        if (!review.kind().equals("chore")) {
+        if (!review.kind().equals("chore") && review.ide() != Ide.OFF) {
             System.out.printf("nav      %s%n", navMix(events.toolCalls()));
         }
         System.out.printf("tools    %d calls%s%n", events.toolCalls().size(),
@@ -308,17 +317,14 @@ public final class Xr {
         }
     }
 
-    static int runTurn(Review review, int n, String message, String thinking, String maxTime) throws IOException, InterruptedException {
+    static int runTurn(Review review, int n, String message, String thinking, String maxTime, boolean ide) throws IOException, InterruptedException {
         ensureNoneRunning(review);
         var chore = review.kind().equals("chore");
-        if (n > 1 && !chore) {
-            IntelliJ.preflight(Path.of(review.project()));
-        }
         var runDir = Path.of(review.runDir());
         var log = runDir.resolve("turn-" + n + ".jsonl");
         // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
         Files.writeString(runDir.resolve("turn-" + n + "-message.md"), message);
-        writeRunConfig(runDir, Path.of(review.project()), review.kind()); // every turn gets the current nudge and overlay
+        writeRunConfig(runDir, Path.of(review.project()), review.kind(), ide); // every turn gets the current nudge and overlay
         var cmd = chore ? agyCommand(review, runDir, message, maxTime) : ompCommand(review, n, runDir, message, thinking, maxTime);
 
         var pb = new ProcessBuilder(cmd)
@@ -326,7 +332,7 @@ public final class Xr {
                 .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
                 .redirectOutput(log.toFile())
                 .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
-        if (!chore) {
+        if (ide) {
             var env = pb.environment();
             env.put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
             env.put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
@@ -340,7 +346,7 @@ public final class Xr {
         var proc = pb.start();
         var start = Map.<String, Object>of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
                 "pid", proc.pid(), "log", log.toString(), "thinking", thinking,
-                "addDirs", review.addDirs());
+                "addDirs", review.addDirs(), "ide", review.ide().key());
         var startEv = new LinkedHashMap<String, Object>(start);
         if (n == 1) {
             startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
@@ -357,7 +363,7 @@ public final class Xr {
         Reviews.append(endEv);
 
         System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind(), review.id(), n, exit, events.toolCalls().size(),
-                chore ? "" : "  nav: " + navMix(events.toolCalls()));
+                ide ? "  nav: " + navMix(events.toolCalls()) : "");
         var text = events.finalText();
         System.out.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
         if (!chore) {
@@ -422,7 +428,7 @@ public final class Xr {
         return "semantic=" + semantic + " text=" + text + (text > 2 * Math.max(1, semantic) ? "  (text-heavy)" : "");
     }
 
-    static void writeRunConfig(Path runDir, Path project, String kind) throws IOException {
+    static void writeRunConfig(Path runDir, Path project, String kind, boolean ide) throws IOException {
         // omp's default MCP startup window (250ms) is shorter than the facade's cold start.
         Files.writeString(runDir.resolve("overlay.yml"), "mcp:\n  startupTimeoutMs: 15000\n");
         var template = switch (kind) {
@@ -430,7 +436,10 @@ public final class Xr {
             case "chore" -> template("nudge-chore.md");
             default -> template("nudge.md");
         };
-        Files.writeString(runDir.resolve("nudge.md"), Files.readString(template).replace("{{PROJECT}}", project.toString()));
+        // A template marks where the IDE part goes with {{IDE}}; without IDE tools the marker is dropped.
+        var ideText = ide ? Files.readString(template("nudge-ide.md")).stripTrailing() : "";
+        var nudge = Files.readString(template).replace("{{IDE}}", ideText).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
+        Files.writeString(runDir.resolve("nudge.md"), nudge.replace("{{PROJECT}}", project.toString()));
     }
 
     /// Fails fast if omp renamed the flags xr depends on, instead of wasting a model turn.
@@ -487,6 +496,48 @@ public final class Xr {
         }
     }
 
+    /// The mode asked for on the command line, else `fallback` (start defaults to auto; ask keeps the session's mode).
+    /// It is stored as asked: XR_NO_IDE=1 only turns IDE tools off for this invocation (see [#ideOn]).
+    static Ide requestedIde(Flags f, Ide fallback) {
+        var asked = f.get("ide").map(Ide::parse);
+        if (asked.isPresent() && asked.get() != Ide.OFF && "1".equals(System.getenv("XR_NO_IDE"))) {
+            System.err.println("xr: XR_NO_IDE=1 overrides --ide " + asked.get().key() + "; running without IDE tools");
+        }
+        return asked.orElse(fallback);
+    }
+
+    /// Whether this turn gets IDE tools. `require` preflights and fails if IntelliJ is not ready. `auto` preflights only
+    /// when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning.
+    static boolean ideOn(Ide mode, Path project) throws IOException, InterruptedException {
+        if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return false;
+        if (mode == Ide.REQUIRE) {
+            IntelliJ.preflight(project);
+            return true;
+        }
+        if (!facadeConfigured(project)) return false;
+        try {
+            IntelliJ.preflight(project);
+            return true;
+        } catch (UserError e) {
+            System.err.println("xr: --ide auto: IntelliJ not ready (" + e.getMessage().lines().findFirst().orElse("")
+                    + "); running without IDE tools");
+            return false;
+        }
+    }
+
+    /// True when .mcp.json in the project, or in a parent up to and including the git top-level, registers idea-facade4j.
+    static boolean facadeConfigured(Path project) throws IOException {
+        for (var dir = project; dir != null; dir = dir.getParent()) {
+            var mcp = dir.resolve(".mcp.json");
+            if (Files.isRegularFile(mcp) && Json.parse(Files.readString(mcp)) instanceof Json.Obj o
+                    && o.get("mcpServers") instanceof Json.Obj servers && servers.get("idea-facade4j") != null) {
+                return true;
+            }
+            if (Files.exists(dir.resolve(".git"))) break;
+        }
+        return false;
+    }
+
     // ---------------------------------------------------------------- IntelliJ preflight
 
     /// Verifies, before any model turn is spent, that IntelliJ is up, the project is open and indexed,
@@ -500,10 +551,6 @@ public final class Xr {
         static void preflight(Path project) throws IOException, InterruptedException {
             if (!project.isAbsolute() || !Files.isDirectory(project)) {
                 throw new UserError("project must be an existing absolute directory: " + project);
-            }
-            if ("1".equals(System.getenv("XR_NO_IDE"))) { // docs-only work: the session runs without IDE tools
-                System.err.println("xr: XR_NO_IDE=1, IntelliJ preflight skipped; the session has no IDE tools");
-                return;
             }
             var index = HttpMcp.connect(INDEX_URL, "IntelliJ Index MCP",
                     "is IntelliJ running with Settings › Tools › Index MCP Server enabled?");
@@ -745,6 +792,24 @@ public final class Xr {
 
     // ---------------------------------------------------------------- review state
 
+    /// `--ide auto|require|off`: whether a turn gets IDE tools (see [#ideOn]). Stored per session in lowercase.
+    enum Ide {
+        AUTO, REQUIRE, OFF;
+
+        static Ide parse(String value) {
+            return switch (value) {
+                case "auto" -> AUTO;
+                case "require" -> REQUIRE;
+                case "off" -> OFF;
+                default -> throw new UserError("unknown --ide '" + value + "'; valid: auto, require, off");
+            };
+        }
+
+        String key() {
+            return name().toLowerCase();
+        }
+    }
+
     record Turn(int n, String started, String ended, Integer exit, long pid, String log, String thinking) {
         String state() {
             if (ended != null) return exit != null && exit == 0 ? "done" : "failed";
@@ -753,7 +818,7 @@ public final class Xr {
     }
 
     /// A review or an implementation session (`kind`): one omp session, many turns.
-    record Review(String id, String kind, String model, String thinking, String project, String addDirs, String title,
+    record Review(String id, String kind, String model, String thinking, String project, String addDirs, Ide ide, String title,
                   String runDir, String session, List<Turn> turns) {
         boolean running() {
             return !turns.isEmpty() && turns.getLast().state().equals("running");
@@ -773,11 +838,15 @@ public final class Xr {
         }
 
         Review withAddDirs(String dirs) {
-            return new Review(id, kind, model, thinking, project, dirs, title, runDir, session, turns);
+            return new Review(id, kind, model, thinking, project, dirs, ide, title, runDir, session, turns);
+        }
+
+        Review withIde(Ide mode) {
+            return new Review(id, kind, model, thinking, project, addDirs, mode, title, runDir, session, turns);
         }
 
         Review withSession(String s) {
-            return new Review(id, kind, model, thinking, project, addDirs, title, runDir, s, turns);
+            return new Review(id, kind, model, thinking, project, addDirs, ide, title, runDir, s, turns);
         }
     }
 
@@ -802,11 +871,17 @@ public final class Xr {
                             // Runs logged before `kind` existed are reviews.
                             r = new Review(id, Optional.ofNullable(ev.str("kind")).orElse("review"), ev.str("model"), ev.str("thinking"),
                                     ev.str("project"), Optional.ofNullable(ev.str("addDirs")).orElse(""),
+                                    Optional.ofNullable(ev.str("ide")).map(Ide::parse).orElse(Ide.AUTO),
                                     ev.str("title"), ev.str("runDir"), null, new ArrayList<>());
                             out.put(id, r);
                         }
                         if (ev.str("addDirs") != null && !ev.str("addDirs").equals(r.addDirs())) {
                             r = r.withAddDirs(ev.str("addDirs"));
+                            out.put(id, r);
+                        }
+                        var mode = Optional.ofNullable(ev.str("ide")).map(Ide::parse);
+                        if (mode.isPresent() && mode.get() != r.ide()) {
+                            r = r.withIde(mode.get());
                             out.put(id, r);
                         }
                         r.turns().add(new Turn(n, ev.str("ts"), null, null, (long) ev.num("pid"), ev.str("log"),

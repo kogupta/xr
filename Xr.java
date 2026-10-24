@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-/// xr: drive a single omp reviewer session from one-shot shell calls.
+/// xr: drive a single reviewer or implementation session (omp, codex or claude) from one-shot shell calls.
 ///
 /// Every launch requires an explicit, validated model and thinking level; nothing defaults.
 /// State is an append-only event log (${XDG_STATE_HOME:-~/.local/state}/xr/reviews.jsonl) plus one omp JSON event log per turn.
@@ -43,7 +43,7 @@ public final class Xr {
         try {
             if (COMMANDS.contains(args[0])) migrateLegacyState();
             switch (args[0]) {
-                case "models" -> models();
+                case "models" -> models(Flags.parse(rest));
                 case "preflight" -> preflight(Flags.parse(rest));
                 case "facade" -> System.exit(facade(Flags.parse(rest)));
                 case "start" -> System.exit(start(Flags.parse(rest), "review"));
@@ -68,14 +68,16 @@ public final class Xr {
     static void usage() {
         System.err.println("""
                 usage:
-                  xr models                                  live model list with thinking levels
-                  xr start --model [omp:]<provider/id> --thinking <level> --project <abs dir>
+                  xr models [--harness omp|codex|claude]     model list with thinking levels (omp: live; codex: ~/.codex cache; claude: fixed)
+                  xr start --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
                            [--ide auto|require|off]  auto (default): IDE tools when the project's .mcp.json has an
                                                      idea-facade4j entry and IntelliJ is ready, else a warning;
-                                                     require: fail when IntelliJ is not ready; off: no IDE tools
+                                                     require: fail when IntelliJ is not ready; off: no IDE tools.
+                                                     codex has no IDE tools: auto and off run without them, require is an error
                   xr impl  (same flags as start; --max-time defaults to 90m)
-                           an implementation session: may edit the project, never commits
+                           an implementation session: may edit the project, never commits; a claude impl brief needs
+                           a "## Build" section with the build and test command
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
@@ -95,17 +97,21 @@ public final class Xr {
 
     // ---------------------------------------------------------------- commands
 
-    static void models() throws IOException, InterruptedException {
-        var catalog = ModelCatalog.load();
+    static void models(Flags f) throws IOException, InterruptedException {
+        var name = f.get("harness").orElse("omp");
+        var catalog = Harness.named(name).catalog();
         if (catalog.models().isEmpty()) {
-            throw new UserError("`omp models` returned no models; run `omp login` first");
+            throw new UserError("`" + name + " models` returned no models; run `" + name + " login` first");
         }
         catalog.models().forEach(m -> System.out.println(m.id() + "  thinking: " + String.join(",", m.thinking())));
     }
 
     /// `kind` is "review" (read-only by instruction, nudge.md) or "impl" (may edit, never commits, nudge-impl.md).
     static int start(Flags f, String kind) throws IOException, InterruptedException {
-        var model = ModelArg.parse(f.required("model", "pick one from `xr models`")).forHarness("omp");
+        var asked = ModelArg.parse(f.required("model", "pick one from `xr models`"));
+        var harness = Harness.named(asked.harness().orElse("omp"));
+        if (harness instanceof Agy) throw new UserError("start runs omp, codex or claude; a chore runs in agy (xr chore)");
+        var model = asked.model();
         var thinking = f.required("thinking", "pick a level listed for the model in `xr models`");
         var project = Path.of(f.required("project", "absolute path of the repo to work in"));
         if (!project.isAbsolute() || !Files.isDirectory(project)) {
@@ -120,11 +126,12 @@ public final class Xr {
                 throw new UserError("--add-dir must be existing absolute directories: " + d);
             }
         }
-        checkOmpFlags();
-        var resolved = ModelCatalog.load().resolve(model, thinking);
+        if (harness instanceof Omp) checkOmpFlags();
+        var resolved = harness.catalog().resolve(model, thinking);
         var mode = requestedIde(f, Ide.AUTO);
-        var ide = ideOn(mode, project);
+        var ide = ideFor(harness, mode, project);
         var brief = readArg(f.positional().getFirst(), true);
+        if (harness instanceof Claude && kind.equals("impl")) Claude.build(brief); // refuses before any model turn
 
         var id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
         var runDir = STATE.resolve("runs").resolve(id);
@@ -132,7 +139,7 @@ public final class Xr {
         Files.writeString(runDir.resolve("brief.md"), brief);
         writeRunConfig(runDir, project, kind, ide);
 
-        var review = new Review(id, kind, resolved.id(), thinking, project.toString(), String.join(",", addDirs), mode,
+        var review = new Review(id, kind, harness.name(), resolved.id(), thinking, project.toString(), String.join(",", addDirs), mode,
                 f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
         return runTurn(review, 1, brief, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
     }
@@ -161,7 +168,7 @@ public final class Xr {
         Chore.Baseline.capture(project).save(runDir);
         writeRunConfig(runDir, project, "chore", false);
 
-        var review = new Review(id, "chore", model, "-", project.toString(), "", Ide.OFF,
+        var review = new Review(id, "chore", "agy", model, "-", project.toString(), "", Ide.OFF,
                 f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
         return runTurn(review, 1, brief, "-", f.get("max-time").orElse(review.defaultMaxTime()), false);
     }
@@ -236,7 +243,7 @@ public final class Xr {
         }
         var review = Reviews.find(pos.size() == 2 ? pos.getFirst() : null);
         if (review.session() == null) {
-            throw new UserError("review " + review.id() + " has no omp session id yet (first turn still running or failed)");
+            throw new UserError("review " + review.id() + " has no session id yet (first turn still running or failed)");
         }
         if (review.running()) {
             throw new UserError("review " + review.id() + " is still running; wait for it to finish");
@@ -257,15 +264,15 @@ public final class Xr {
             throw new UserError("a chore has no --thinking: the agy model id carries its effort; start a new chore with another --model");
         }
         if (f.get("thinking").isPresent()) {
-            checkOmpFlags();
-            thinking = ModelCatalog.load().resolve(review.model(), f.get("thinking").get()).thinking().stream()
+            if (review.harness() instanceof Omp) checkOmpFlags();
+            thinking = review.harness().catalog().resolve(review.model(), f.get("thinking").get()).thinking().stream()
                     .filter(f.get("thinking").get()::equals).findFirst().orElseThrow();
         }
         if (f.get("ide").isPresent() && review.kind().equals("chore")) {
             throw new UserError("a chore has no --ide: it runs in agy without IDE tools");
         }
         review = review.withIde(requestedIde(f, review.ide()));
-        var ide = !review.kind().equals("chore") && ideOn(review.ide(), Path.of(review.project()));
+        var ide = !review.kind().equals("chore") && ideFor(review.harness(), review.ide(), Path.of(review.project()));
         return runTurn(review, review.turns().size() + 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
     }
 
@@ -343,7 +350,7 @@ public final class Xr {
             // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
             Files.writeString(runDir.resolve("turn-" + n + "-message.md"), message);
             writeRunConfig(runDir, Path.of(review.project()), review.kind(), ide); // every turn gets the current nudge and overlay
-            var cmd = harness.command(review, n, runDir, message, thinking, maxTime);
+            var cmd = harness.command(review, n, runDir, message, thinking, maxTime, ide);
 
             var pb = new ProcessBuilder(cmd)
                     .directory(Path.of(review.project()).toFile())
@@ -366,7 +373,8 @@ public final class Xr {
             var startEv = new LinkedHashMap<String, Object>(start);
             if (n == 1) {
                 startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
-                        "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind()));
+                        "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind(),
+                        "harness", review.harnessName()));
             }
             Reviews.append(startEv);
         } finally {
@@ -397,13 +405,14 @@ public final class Xr {
 
     // ---------------------------------------------------------------- harnesses
 
-    /// The CLI that runs a turn: omp for reviews and impl sessions, agy for chores.
-    sealed interface Harness permits Omp, Agy {
-        /// "omp" | "agy", used in state and lock file names
+    /// The CLI that runs a turn: omp, codex or claude for reviews and impl sessions, agy for chores.
+    sealed interface Harness permits Omp, Agy, Codex, Claude {
+        /// "omp" | "agy" | "codex" | "claude", used in state and lock file names
         String name();
 
-        /// argv for one turn
-        List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime) throws IOException;
+        /// argv for one turn; `ide` says whether this turn gets IDE tools
+        List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
+                throws IOException;
 
         /// mutates the ProcessBuilder env
         void env(Map<String, String> env, boolean ide);
@@ -412,6 +421,23 @@ public final class Xr {
         default TurnResult parse(Path runDir, int n) throws IOException {
             var events = EventLog.read(runDir.resolve("turn-" + n + ".jsonl"));
             return new TurnResult(events.sessionId(), events.finalText(), events.toolCalls());
+        }
+
+        /// the models this harness runs, with the thinking levels each accepts
+        ModelCatalog catalog() throws IOException, InterruptedException;
+
+        /// whether `--ide` can give a turn IDE tools
+        boolean supportsIde();
+
+        /// the harness named in state or in a `--model` prefix
+        static Harness named(String name) {
+            return switch (name) {
+                case "omp" -> new Omp();
+                case "agy" -> new Agy();
+                case "codex" -> new Codex();
+                case "claude" -> new Claude();
+                default -> throw new UserError("unknown harness '" + name + "'; valid: omp, agy, codex, claude");
+            };
         }
     }
 
@@ -422,7 +448,15 @@ public final class Xr {
             return "omp";
         }
 
-        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime)
+        public ModelCatalog catalog() throws IOException, InterruptedException {
+            return ModelCatalog.load();
+        }
+
+        public boolean supportsIde() {
+            return true;
+        }
+
+        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
                 throws IOException {
             var cmd = new ArrayList<>(List.of("omp", "-p", "--mode", "json",
                     "--model", review.model(), "--thinking", thinking,
@@ -458,8 +492,16 @@ public final class Xr {
             return "agy";
         }
 
+        public ModelCatalog catalog() {
+            throw new UserError("agy takes no thinking level (its model id carries the effort); see `xr agy-models`");
+        }
+
+        public boolean supportsIde() {
+            return false;
+        }
+
         /// agy has no system-prompt flag, so the nudge leads the first message; resumed turns go to the same conversation by id (never `-c`, which continues the workspace's newest one). `-p` takes the prompt as its value, so it comes last.
-        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime)
+        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
                 throws IOException {
             var cmd = new ArrayList<>(List.of("agy", "--model", review.model(), "--output-format", "stream-json",
                     "--disable-slash-commands", "--print-timeout", maxTime));
@@ -477,6 +519,211 @@ public final class Xr {
         }
     }
 
+    /// codex exec in JSON mode: read-only for reviews, workspace-write for impl. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. Codex runs without IDE tools.
+    record Codex() implements Harness {
+        public String name() {
+            return "codex";
+        }
+
+        /// The models in ~/.codex/models_cache.json that codex lists for selection, with the effort levels each supports.
+        public ModelCatalog catalog() throws IOException {
+            var file = HOME.resolve(".codex/models_cache.json");
+            if (!Files.isRegularFile(file)) throw new UserError("no " + file + "; run codex once so it writes its model list");
+            var models = new ArrayList<Model>();
+            if (Json.parse(Files.readString(file)) instanceof Json.Obj root && root.get("models") instanceof Json.Arr list) {
+                for (var item : list.items()) {
+                    if (!(item instanceof Json.Obj m) || m.str("slug") == null || !"list".equals(m.str("visibility"))) continue;
+                    var levels = new ArrayList<String>();
+                    if (m.get("supported_reasoning_levels") instanceof Json.Arr arr) {
+                        for (var level : arr.items()) {
+                            if (level instanceof Json.Obj o && o.str("effort") != null) levels.add(o.str("effort"));
+                        }
+                    }
+                    models.add(new Model(m.str("slug"), List.copyOf(levels)));
+                }
+            }
+            return new ModelCatalog(List.copyOf(models));
+        }
+
+        public boolean supportsIde() {
+            return false;
+        }
+
+        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
+                throws IOException {
+            var sandbox = review.kind().equals("impl") ? "workspace-write" : "read-only";
+            var last = runDir.resolve("turn-" + n + "-last.md").toString();
+            var effort = "model_reasoning_effort=\"" + thinking + "\"";
+            if (review.session() == null) {
+                var prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + message;
+                return new ArrayList<>(List.of("codex", "exec", "--json", "-s", sandbox, "-C", review.project(),
+                        "--ignore-user-config", "--skip-git-repo-check", "-o", last, "-m", review.model(), "-c", effort, prompt));
+            }
+            // resume has no -s and no -C: the sandbox is a config override, and the process directory is the project
+            return new ArrayList<>(List.of("codex", "exec", "resume", review.session(), "--json",
+                    "-c", "sandbox_mode=\"" + sandbox + "\"", "--ignore-user-config", "--skip-git-repo-check", "-o", last,
+                    "-m", review.model(), "-c", effort, message));
+        }
+
+        public void env(Map<String, String> env, boolean ide) {
+        }
+
+        /// The thread id from `thread.started`, the last agent message, and the command and MCP calls (labelled like omp's).
+        public TurnResult parse(Path runDir, int n) throws IOException {
+            var log = runDir.resolve("turn-" + n + ".jsonl");
+            if (!Files.exists(log)) return new TurnResult(Optional.empty(), "", List.of());
+            String session = null;
+            var text = "";
+            var tools = new ArrayList<String>();
+            for (var line : Files.readAllLines(log)) {
+                if (line.isBlank() || !line.startsWith("{")) continue;
+                if (!(Json.parse(line) instanceof Json.Obj ev)) continue;
+                switch (Optional.ofNullable(ev.str("type")).orElse("")) {
+                    case "thread.started" -> session = ev.str("thread_id");
+                    case "item.completed" -> {
+                        if (ev.get("item") instanceof Json.Obj item) {
+                            switch (Optional.ofNullable(item.str("type")).orElse("")) {
+                                case "agent_message" -> text = Optional.ofNullable(item.str("text")).orElse(text);
+                                case "command_execution" -> tools.add("Bash: " + item.str("command"));
+                                case "mcp_tool_call" -> tools.add("mcp__" + item.str("server") + "_" + item.str("tool"));
+                                default -> { }
+                            }
+                        }
+                    }
+                    default -> { }
+                }
+            }
+            return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools));
+        }
+    }
+
+    /// claude -p in stream-json. Every turn carries the same settings: hooks, plugins and the output style are off, and only the project's settings load. A review reads the repo and runs read-only git; impl may edit and runs the brief's `## Build` command. Deny rules win over the project's allow rules, so git writes and file edits stay blocked.
+    record Claude() implements Harness {
+        static final List<String> READ_ONLY_GIT = List.of("Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
+                "Bash(git status:*)", "Bash(git blame:*)");
+        static final List<String> GIT_WRITES = List.of("Bash(git * --output*)", "Bash(git commit:*)", "Bash(git push:*)",
+                "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git restore:*)");
+        static final List<String> IDE_READ_ONLY = List.of("find", "symbol", "read_batch", "diagnostics", "test", "project_outline",
+                "structural_search", "search_text", "idea_facade_status");
+        static final List<String> LEVELS = List.of("low", "medium", "high", "xhigh", "max");
+
+        public String name() {
+            return "claude";
+        }
+
+        /// The aliases `claude --model` takes, each with the levels `claude --effort` takes.
+        public ModelCatalog catalog() {
+            return new ModelCatalog(List.of("opus", "sonnet", "haiku", "fable").stream().map(id -> new Model(id, LEVELS)).toList());
+        }
+
+        public boolean supportsIde() {
+            return true;
+        }
+
+        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
+                throws IOException {
+            var impl = review.kind().equals("impl");
+            var tools = new ArrayList<>(List.of("Read", "Grep", "Glob", "Bash"));
+            var allow = new ArrayList<>(READ_ONLY_GIT);
+            var deny = new ArrayList<>(GIT_WRITES);
+            if (impl) {
+                tools.addAll(List.of("Edit", "Write", "NotebookEdit"));
+                allow.add("Bash(" + build(Files.readString(runDir.resolve("brief.md"))) + ")");
+            } else {
+                deny.addAll(List.of("Edit", "Write", "NotebookEdit"));
+            }
+            var cmd = new ArrayList<>(List.of("claude", "-p", "--output-format", "stream-json", "--verbose",
+                    "--permission-mode", impl ? "acceptEdits" : "dontAsk", "--permission-prompts", "none",
+                    "--strict-mcp-config", "--settings", "{\"disableAllHooks\":true,\"outputStyle\":\"default\"}",
+                    "--setting-sources", "project", "--model", review.model(), "--effort", thinking,
+                    "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
+                    "--tools", String.join(",", tools)));
+            if (ide) {
+                cmd.addAll(List.of("--mcp-config", facadeConfig(Path.of(review.project())).orElseThrow().toString()));
+                IDE_READ_ONLY.forEach(t -> allow.add("mcp__idea-facade4j__" + t));
+                if (impl) List.of("refactor", "edit").forEach(t -> allow.add("mcp__idea-facade4j__" + t));
+            }
+            cmd.add("--allowedTools");
+            cmd.addAll(allow);
+            cmd.add("--disallowedTools");
+            cmd.addAll(deny);
+            if (review.session() != null) cmd.addAll(List.of("--resume", review.session()));
+            cmd.add("--"); // the message follows `--` so the variadic flags above cannot take it
+            cmd.add(message);
+            return cmd;
+        }
+
+        public void env(Map<String, String> env, boolean ide) {
+            env.keySet().removeIf(k -> k.equals("CLAUDECODE") || k.startsWith("CLAUDE_CODE_")); // the caller's session is not this one
+            if (ide) {
+                env.put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
+                env.put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
+            }
+        }
+
+        /// The session id from the init event, the result text (else the last assistant text), and the tool calls.
+        public TurnResult parse(Path runDir, int n) throws IOException {
+            var log = runDir.resolve("turn-" + n + ".jsonl");
+            if (!Files.exists(log)) return new TurnResult(Optional.empty(), "", List.of());
+            String session = null;
+            String result = null;
+            var text = "";
+            var tools = new ArrayList<String>();
+            for (var line : Files.readAllLines(log)) {
+                if (line.isBlank() || !line.startsWith("{")) continue;
+                if (!(Json.parse(line) instanceof Json.Obj ev)) continue;
+                if (ev.str("session_id") != null) session = ev.str("session_id");
+                switch (Optional.ofNullable(ev.str("type")).orElse("")) {
+                    case "assistant" -> {
+                        if (ev.get("message") instanceof Json.Obj msg && msg.get("content") instanceof Json.Arr parts) {
+                            for (var part : parts.items()) {
+                                if (!(part instanceof Json.Obj block)) continue;
+                                switch (Optional.ofNullable(block.str("type")).orElse("")) {
+                                    case "text" -> {
+                                        if (block.str("text") != null && !block.str("text").isBlank()) text = block.str("text");
+                                    }
+                                    case "tool_use" -> tools.add(toolLabel(block));
+                                    default -> { }
+                                }
+                            }
+                        }
+                    }
+                    case "result" -> result = ev.str("result");
+                    default -> { }
+                }
+            }
+            return new TurnResult(Optional.ofNullable(session), result != null && !result.isBlank() ? result : text, List.copyOf(tools));
+        }
+
+        /// `Bash: <command>`, or the tool name; an IDE facade call is labelled as omp labels it (mcp__idea_facade4j_<tool>).
+        static String toolLabel(Json.Obj block) {
+            var name = Optional.ofNullable(block.str("name")).orElse("?");
+            if (name.equals("Bash") && block.get("input") instanceof Json.Obj input && input.str("command") != null) {
+                return "Bash: " + input.str("command");
+            }
+            return name.replace("__idea-facade4j__", "__idea-facade4j_");
+        }
+
+        /// The `## Build` command of a brief: the first non-blank line under the heading, with backticks and fences dropped.
+        static String build(String brief) {
+            var section = "";
+            var inFence = false;
+            for (var line : brief.lines().toList()) {
+                if (line.strip().startsWith("```")) {
+                    inFence = !inFence;
+                    continue;
+                }
+                if (!inFence && line.startsWith("#")) {
+                    section = line.replaceFirst("^#+\\s*", "").strip().toLowerCase();
+                    continue;
+                }
+                var text = line.strip().replace("`", "").strip();
+                if (section.equals("build") && !text.isEmpty()) return text;
+            }
+            throw new UserError("a claude impl brief needs a \"## Build\" section with the build and test command");
+        }
+    }
+
     /// `--model` as typed: `<harness>:<model>` names the harness, a bare id (`provider/id`) names none.
     record ModelArg(Optional<String> harness, String model) {
         static ModelArg parse(String arg) {
@@ -484,8 +731,8 @@ public final class Xr {
             var slash = arg.indexOf('/');
             if (colon < 0 || (slash >= 0 && slash < colon)) return new ModelArg(Optional.empty(), arg);
             var harness = arg.substring(0, colon);
-            if (!List.of("omp", "agy").contains(harness)) {
-                throw new UserError("unknown harness '" + harness + "'; valid: omp, agy");
+            if (!List.of("omp", "agy", "codex", "claude").contains(harness)) {
+                throw new UserError("unknown harness '" + harness + "'; valid: omp, agy, codex, claude");
             }
             return new ModelArg(Optional.of(harness), arg.substring(colon + 1));
         }
@@ -606,17 +853,29 @@ public final class Xr {
         }
     }
 
+    /// Whether this turn gets IDE tools. A harness without IDE support runs without them, and `require` is an error.
+    static boolean ideFor(Harness harness, Ide mode, Path project) throws IOException, InterruptedException {
+        if (harness.supportsIde()) return ideOn(mode, project);
+        if (mode == Ide.REQUIRE) throw new UserError(harness.name() + " runs without IDE tools; use --ide auto or off");
+        return false;
+    }
+
     /// True when .mcp.json in the project, or in a parent up to and including the git top-level, registers idea-facade4j.
     static boolean facadeConfigured(Path project) throws IOException {
+        return facadeConfig(project).isPresent();
+    }
+
+    /// The .mcp.json that [#facadeConfigured] finds, searched the same way.
+    static Optional<Path> facadeConfig(Path project) throws IOException {
         for (var dir = project; dir != null; dir = dir.getParent()) {
             var mcp = dir.resolve(".mcp.json");
             if (Files.isRegularFile(mcp) && Json.parse(Files.readString(mcp)) instanceof Json.Obj o
                     && o.get("mcpServers") instanceof Json.Obj servers && servers.get("idea-facade4j") != null) {
-                return true;
+                return Optional.of(mcp);
             }
             if (Files.exists(dir.resolve(".git"))) break;
         }
-        return false;
+        return Optional.empty();
     }
 
     // ---------------------------------------------------------------- IntelliJ preflight
@@ -898,9 +1157,9 @@ public final class Xr {
         }
     }
 
-    /// A review or an implementation session (`kind`): one omp session, many turns.
-    record Review(String id, String kind, String model, String thinking, String project, String addDirs, Ide ide, String title,
-                  String runDir, String session, List<Turn> turns) {
+    /// A review or an implementation session (`kind`): one harness session, many turns.
+    record Review(String id, String kind, String harnessName, String model, String thinking, String project, String addDirs, Ide ide,
+                  String title, String runDir, String session, List<Turn> turns) {
         boolean running() {
             return !turns.isEmpty() && turns.getLast().state().equals("running");
         }
@@ -913,21 +1172,21 @@ public final class Xr {
             };
         }
 
-        /// The CLI that runs this kind: chores run in agy, everything else in omp.
+        /// The CLI that runs this session, as named in state.
         Harness harness() {
-            return kind.equals("chore") ? new Agy() : new Omp();
+            return Harness.named(harnessName);
         }
 
         Review withAddDirs(String dirs) {
-            return new Review(id, kind, model, thinking, project, dirs, ide, title, runDir, session, turns);
+            return new Review(id, kind, harnessName, model, thinking, project, dirs, ide, title, runDir, session, turns);
         }
 
         Review withIde(Ide mode) {
-            return new Review(id, kind, model, thinking, project, addDirs, mode, title, runDir, session, turns);
+            return new Review(id, kind, harnessName, model, thinking, project, addDirs, mode, title, runDir, session, turns);
         }
 
         Review withSession(String s) {
-            return new Review(id, kind, model, thinking, project, addDirs, ide, title, runDir, s, turns);
+            return new Review(id, kind, harnessName, model, thinking, project, addDirs, ide, title, runDir, s, turns);
         }
     }
 
@@ -949,8 +1208,10 @@ public final class Xr {
                     case "start" -> {
                         var r = out.get(id);
                         if (r == null) {
-                            // Runs logged before `kind` existed are reviews.
-                            r = new Review(id, Optional.ofNullable(ev.str("kind")).orElse("review"), ev.str("model"), ev.str("thinking"),
+                            // Runs logged before `kind` existed are reviews; before `harness`, chores ran in agy and the rest in omp.
+                            var kind = Optional.ofNullable(ev.str("kind")).orElse("review");
+                            var harness = Optional.ofNullable(ev.str("harness")).orElse(kind.equals("chore") ? "agy" : "omp");
+                            r = new Review(id, kind, harness, ev.str("model"), ev.str("thinking"),
                                     ev.str("project"), Optional.ofNullable(ev.str("addDirs")).orElse(""),
                                     Optional.ofNullable(ev.str("ide")).map(Ide::parse).orElse(Ide.AUTO),
                                     ev.str("title"), ev.str("runDir"), null, new ArrayList<>());

@@ -1,4 +1,6 @@
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,14 +69,14 @@ public final class Xr {
         System.err.println("""
                 usage:
                   xr models                                  live model list with thinking levels
-                  xr start --model <provider/id> --thinking <level> --project <abs dir>
+                  xr start --model [omp:]<provider/id> --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
                            [--ide auto|require|off]  auto (default): IDE tools when the project's .mcp.json has an
                                                      idea-facade4j entry and IntelliJ is ready, else a warning;
                                                      require: fail when IntelliJ is not ready; off: no IDE tools
                   xr impl  (same flags as start; --max-time defaults to 90m)
                            an implementation session: may edit the project, never commits
-                  xr chore [--model <agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
+                  xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
                            checks: HEAD and branch unchanged, only listed files changed, acceptance exits 0 (exit 1 if not)
@@ -103,7 +105,7 @@ public final class Xr {
 
     /// `kind` is "review" (read-only by instruction, nudge.md) or "impl" (may edit, never commits, nudge-impl.md).
     static int start(Flags f, String kind) throws IOException, InterruptedException {
-        var model = f.required("model", "pick one from `xr models`");
+        var model = ModelArg.parse(f.required("model", "pick one from `xr models`")).forHarness("omp");
         var thinking = f.required("thinking", "pick a level listed for the model in `xr models`");
         var project = Path.of(f.required("project", "absolute path of the repo to work in"));
         if (!project.isAbsolute() || !Files.isDirectory(project)) {
@@ -138,7 +140,7 @@ public final class Xr {
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result
     /// itself after every turn (see [Chore#verify]).
     static int chore(Flags f) throws IOException, InterruptedException {
-        var model = f.get("model").orElse(DEFAULT_CHORE_MODEL);
+        var model = f.get("model").map(m -> ModelArg.parse(m).forHarness("agy")).orElse(DEFAULT_CHORE_MODEL);
         var project = Path.of(f.required("project", "absolute path of the git repo to work in"));
         if (!project.isAbsolute() || !Files.isDirectory(project)) {
             throw new UserError("--project must be an existing absolute directory: " + project);
@@ -309,54 +311,71 @@ public final class Xr {
     /// terms ask for human-paced use). An omp session and an agy chore may run side by side.
     static void ensureNoneRunning(Review review) throws IOException {
         var running = Reviews.all().values().stream()
-                .filter(r -> r.running() && r.harness().equals(review.harness()))
+                .filter(r -> r.running() && r.harness().name().equals(review.harness().name()))
                 .map(Review::id).toList();
         if (!running.isEmpty()) {
-            throw new UserError("another " + review.harness() + " session is running (" + String.join(", ", running)
+            throw new UserError("another " + review.harness().name() + " session is running (" + String.join(", ", running)
                     + "); only one at a time. Wait for it to finish (xr status <id>).");
         }
     }
 
+    /// Exclusive lock on STATE/<harness>.lock, held across processes: the check in [#ensureNoneRunning] and the start event must not interleave with another xr call from a different caller. The caller closes `lock.channel()` to release it.
+    static FileLock launchLock(String harness) throws IOException {
+        Files.createDirectories(STATE);
+        var channel = FileChannel.open(STATE.resolve(harness + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        var lock = channel.tryLock();
+        if (lock == null) {
+            channel.close();
+            throw new UserError("another xr launch on " + harness + " is starting; retry in a moment");
+        }
+        return lock;
+    }
+
     static int runTurn(Review review, int n, String message, String thinking, String maxTime, boolean ide) throws IOException, InterruptedException {
-        ensureNoneRunning(review);
         var chore = review.kind().equals("chore");
         var runDir = Path.of(review.runDir());
         var log = runDir.resolve("turn-" + n + ".jsonl");
-        // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
-        Files.writeString(runDir.resolve("turn-" + n + "-message.md"), message);
-        writeRunConfig(runDir, Path.of(review.project()), review.kind(), ide); // every turn gets the current nudge and overlay
-        var cmd = chore ? agyCommand(review, runDir, message, maxTime) : ompCommand(review, n, runDir, message, thinking, maxTime);
+        var harness = review.harness();
+        var lock = launchLock(harness.name());
+        Process proc;
+        try {
+            ensureNoneRunning(review);
+            // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
+            Files.writeString(runDir.resolve("turn-" + n + "-message.md"), message);
+            writeRunConfig(runDir, Path.of(review.project()), review.kind(), ide); // every turn gets the current nudge and overlay
+            var cmd = harness.command(review, n, runDir, message, thinking, maxTime);
 
-        var pb = new ProcessBuilder(cmd)
-                .directory(Path.of(review.project()).toFile())
-                .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
-                .redirectOutput(log.toFile())
-                .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
-        if (ide) {
-            var env = pb.environment();
-            env.put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
-            env.put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
-        }
+            var pb = new ProcessBuilder(cmd)
+                    .directory(Path.of(review.project()).toFile())
+                    .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
+                    .redirectOutput(log.toFile())
+                    .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
+            harness.env(pb.environment(), ide);
 
-        if ("1".equals(System.getenv("XR_DRY_RUN"))) {
-            cmd.forEach(a -> System.out.println("argv: " + a));
-            System.out.println("cwd: " + review.project());
-            return 0;
+            if ("1".equals(System.getenv("XR_DRY_RUN"))) {
+                var hold = System.getenv("XR_DRY_RUN_HOLD_MS"); // test hook: keep the launch lock while a concurrent xr call runs
+                if (hold != null) Thread.sleep(Long.parseLong(hold));
+                cmd.forEach(a -> System.out.println("argv: " + a));
+                System.out.println("cwd: " + review.project());
+                return 0;
+            }
+            proc = pb.start();
+            var start = Map.<String, Object>of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
+                    "pid", proc.pid(), "log", log.toString(), "thinking", thinking,
+                    "addDirs", review.addDirs(), "ide", review.ide().key());
+            var startEv = new LinkedHashMap<String, Object>(start);
+            if (n == 1) {
+                startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
+                        "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind()));
+            }
+            Reviews.append(startEv);
+        } finally {
+            lock.channel().close(); // releases the launch lock
         }
-        var proc = pb.start();
-        var start = Map.<String, Object>of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
-                "pid", proc.pid(), "log", log.toString(), "thinking", thinking,
-                "addDirs", review.addDirs(), "ide", review.ide().key());
-        var startEv = new LinkedHashMap<String, Object>(start);
-        if (n == 1) {
-            startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
-                    "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind()));
-        }
-        Reviews.append(startEv);
         System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind(), review.id(), n, proc.pid(), log);
 
         var exit = proc.waitFor();
-        var events = EventLog.read(log);
+        var events = harness.parse(runDir, n);
         var endEv = new LinkedHashMap<String, Object>(Map.of("ev", "end", "id", review.id(), "turn", n,
                 "ts", Instant.now().toString(), "exit", exit));
         events.sessionId().ifPresent(s -> endEv.put("session", s));
@@ -376,46 +395,108 @@ public final class Xr {
         return exit == 0 && verdict.passed() ? 0 : 1;
     }
 
-    /// agy has no system-prompt flag, so the nudge leads the first message; resumed turns go to the same
-    /// conversation by id (never `-c`, which continues the workspace's newest one). `-p` takes the prompt as its
-    /// value, so it comes last.
-    static List<String> agyCommand(Review review, Path runDir, String message, String maxTime) throws IOException {
-        var cmd = new ArrayList<>(List.of("agy", "--model", review.model(), "--output-format", "stream-json",
-                "--disable-slash-commands", "--print-timeout", maxTime));
-        var prompt = message;
-        if (review.session() != null) {
-            cmd.addAll(List.of("--conversation", review.session()));
-        } else {
-            prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + message;
+    // ---------------------------------------------------------------- harnesses
+
+    /// The CLI that runs a turn: omp for reviews and impl sessions, agy for chores.
+    sealed interface Harness permits Omp, Agy {
+        /// "omp" | "agy", used in state and lock file names
+        String name();
+
+        /// argv for one turn
+        List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime) throws IOException;
+
+        /// mutates the ProcessBuilder env
+        void env(Map<String, String> env, boolean ide);
+
+        /// the session id, final text and tool calls of turn N, read from turn-N.jsonl
+        default TurnResult parse(Path runDir, int n) throws IOException {
+            var events = EventLog.read(runDir.resolve("turn-" + n + ".jsonl"));
+            return new TurnResult(events.sessionId(), events.finalText(), events.toolCalls());
         }
-        cmd.addAll(List.of("-p", prompt));
-        return cmd;
     }
 
-    static List<String> ompCommand(Review review, int n, Path runDir, String message, String thinking, String maxTime)
-            throws IOException {
-        var cmd = new ArrayList<>(List.of("omp", "-p", "--mode", "json",
-                "--model", review.model(), "--thinking", thinking,
-                "--config", runDir.resolve("overlay.yml").toString(),
-                "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
-                "--max-time", maxTime));
-        for (var d : review.addDirs().isEmpty() ? new String[0] : review.addDirs().split(",")) {
-            cmd.addAll(List.of("--add-dir", d));
+    record TurnResult(Optional<String> sessionId, String finalText, List<String> toolCalls) {}
+
+    record Omp() implements Harness {
+        public String name() {
+            return "omp";
         }
-        // Each run keeps its omp session in its own directory: in print mode omp otherwise continues the newest
-        // session for the working directory, so a new review or impl run landed inside the previous run's
-        // conversation (seen 2026-10-01). Runs created before this change have no such directory and keep
-        // resuming from omp's default one.
-        var sessions = runDir.resolve("sessions");
-        if (n == 1 || Files.isDirectory(sessions)) {
-            Files.createDirectories(sessions);
-            cmd.addAll(List.of("--session-dir", sessions.toString()));
+
+        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime)
+                throws IOException {
+            var cmd = new ArrayList<>(List.of("omp", "-p", "--mode", "json",
+                    "--model", review.model(), "--thinking", thinking,
+                    "--config", runDir.resolve("overlay.yml").toString(),
+                    "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
+                    "--max-time", maxTime));
+            for (var d : review.addDirs().isEmpty() ? new String[0] : review.addDirs().split(",")) {
+                cmd.addAll(List.of("--add-dir", d));
+            }
+            // Each run keeps its omp session in its own directory: in print mode omp otherwise continues the newest session for the working directory, so a new review or impl run landed inside the previous run's conversation (seen 2026-10-01). Runs created before this change have no such directory and keep resuming from omp's default one.
+            var sessions = runDir.resolve("sessions");
+            if (n == 1 || Files.isDirectory(sessions)) {
+                Files.createDirectories(sessions);
+                cmd.addAll(List.of("--session-dir", sessions.toString()));
+            }
+            if (review.session() != null) {
+                cmd.addAll(List.of("--resume", review.session()));
+            }
+            cmd.add(message);
+            return cmd;
         }
-        if (review.session() != null) {
-            cmd.addAll(List.of("--resume", review.session()));
+
+        public void env(Map<String, String> env, boolean ide) {
+            if (ide) {
+                env.put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
+                env.put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
+            }
         }
-        cmd.add(message);
-        return cmd;
+    }
+
+    record Agy() implements Harness {
+        public String name() {
+            return "agy";
+        }
+
+        /// agy has no system-prompt flag, so the nudge leads the first message; resumed turns go to the same conversation by id (never `-c`, which continues the workspace's newest one). `-p` takes the prompt as its value, so it comes last.
+        public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime)
+                throws IOException {
+            var cmd = new ArrayList<>(List.of("agy", "--model", review.model(), "--output-format", "stream-json",
+                    "--disable-slash-commands", "--print-timeout", maxTime));
+            var prompt = message;
+            if (review.session() != null) {
+                cmd.addAll(List.of("--conversation", review.session()));
+            } else {
+                prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + message;
+            }
+            cmd.addAll(List.of("-p", prompt));
+            return cmd;
+        }
+
+        public void env(Map<String, String> env, boolean ide) {
+        }
+    }
+
+    /// `--model` as typed: `<harness>:<model>` names the harness, a bare id (`provider/id`) names none.
+    record ModelArg(Optional<String> harness, String model) {
+        static ModelArg parse(String arg) {
+            var colon = arg.indexOf(':');
+            var slash = arg.indexOf('/');
+            if (colon < 0 || (slash >= 0 && slash < colon)) return new ModelArg(Optional.empty(), arg);
+            var harness = arg.substring(0, colon);
+            if (!List.of("omp", "agy").contains(harness)) {
+                throw new UserError("unknown harness '" + harness + "'; valid: omp, agy");
+            }
+            return new ModelArg(Optional.of(harness), arg.substring(colon + 1));
+        }
+
+        /// The model id without its prefix; a prefix must name the harness that this command runs.
+        String forHarness(String want) {
+            if (harness.isPresent() && !harness.get().equals(want)) {
+                throw new UserError("--model " + harness.get() + ":" + model + " does not match this command; it takes " + want + ": or a bare id");
+            }
+            return model;
+        }
     }
 
     /// Semantic (IDE symbol graph) vs text-search calls, so drift towards grep shows up after every turn.
@@ -833,8 +914,8 @@ public final class Xr {
         }
 
         /// The CLI that runs this kind: chores run in agy, everything else in omp.
-        String harness() {
-            return kind.equals("chore") ? "agy" : "omp";
+        Harness harness() {
+            return kind.equals("chore") ? new Agy() : new Omp();
         }
 
         Review withAddDirs(String dirs) {

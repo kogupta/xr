@@ -1,0 +1,1333 @@
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+/// xr: drive a single omp reviewer session from one-shot shell calls.
+///
+/// Every launch requires an explicit, validated model and thinking level; nothing defaults.
+/// State is an append-only event log (${XDG_STATE_HOME:-~/.local/state}/xr/reviews.jsonl) plus one omp JSON event log per turn.
+public final class Xr {
+
+    static final Path HOME = Path.of(System.getProperty("user.home"));
+    static final Path STATE = stateHome().resolve("xr");
+    static final Path REVIEWS = STATE.resolve("reviews.jsonl");
+    static final String DEFAULT_MAX_TIME = "45m";
+    static final String DEFAULT_IMPL_MAX_TIME = "90m";
+    static final String DEFAULT_CHORE_MAX_TIME = "30m";
+    /// The agy model for chores unless `--model` says otherwise (owner's choice, 2026-10-02).
+    static final String DEFAULT_CHORE_MODEL = "gemini-3.8-flash-medium";
+    static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
+    static final List<String> COMMANDS = List.of("models", "preflight", "facade", "start", "impl", "chore", "agy-models",
+            "ask", "status", "result", "list");
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 0) {
+            usage();
+            System.exit(2);
+        }
+        var rest = List.of(args).subList(1, args.length);
+        try {
+            if (COMMANDS.contains(args[0])) migrateLegacyState();
+            switch (args[0]) {
+                case "models" -> models();
+                case "preflight" -> preflight(Flags.parse(rest));
+                case "facade" -> System.exit(facade(Flags.parse(rest)));
+                case "start" -> System.exit(start(Flags.parse(rest), "review"));
+                case "impl" -> System.exit(start(Flags.parse(rest), "impl"));
+                case "chore" -> System.exit(chore(Flags.parse(rest)));
+                case "agy-models" -> AgyModels.load().forEach(System.out::println);
+                case "ask" -> System.exit(ask(Flags.parse(rest)));
+                case "status" -> status(Flags.parse(rest));
+                case "result" -> result(Flags.parse(rest));
+                case "list" -> list();
+                default -> {
+                    usage();
+                    System.exit(2);
+                }
+            }
+        } catch (UserError e) {
+            System.err.println("xr: " + e.getMessage());
+            System.exit(2);
+        }
+    }
+
+    static void usage() {
+        System.err.println("""
+                usage:
+                  xr models                                  live model list with thinking levels
+                  xr start --model <provider/id> --thinking <level> --project <abs dir>
+                           [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
+                  xr impl  (same flags as start; --max-time defaults to 90m)
+                           an implementation session: may edit the project, never commits
+                  xr chore [--model <agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
+                           a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
+                           needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
+                           checks: HEAD and branch unchanged, only listed files changed, acceptance exits 0 (exit 1 if not)
+                  xr agy-models                              live agy model list
+                  xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
+                  xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m]
+                                             (--thinking changes effort for this and later turns; same model;
+                                              a review stays a review, an impl session stays an impl session)
+                  xr status [<review-id>]
+                  xr result [<review-id>] [--turn N]
+                  xr list
+                  XR_NO_IDE=1 xr start|impl|ask ...          skip the IntelliJ preflight (docs-only work, no IDE tools)
+                  xr facade [--project <abs dir>] <tool> [<json args>]   one IdeaFacade4J call (find, symbol, diagnostics, test, ...)
+                review-id defaults to the most recent review.""");
+    }
+
+    // ---------------------------------------------------------------- commands
+
+    static void models() throws IOException, InterruptedException {
+        var catalog = ModelCatalog.load();
+        if (catalog.models().isEmpty()) {
+            throw new UserError("`omp models` returned no models; run `omp login` first");
+        }
+        catalog.models().forEach(m -> System.out.println(m.id() + "  thinking: " + String.join(",", m.thinking())));
+    }
+
+    /// `kind` is "review" (read-only by instruction, nudge.md) or "impl" (may edit, never commits, nudge-impl.md).
+    static int start(Flags f, String kind) throws IOException, InterruptedException {
+        var model = f.required("model", "pick one from `xr models`");
+        var thinking = f.required("thinking", "pick a level listed for the model in `xr models`");
+        var project = Path.of(f.required("project", "absolute path of the repo to work in"));
+        if (!project.isAbsolute() || !Files.isDirectory(project)) {
+            throw new UserError("--project must be an existing absolute directory: " + project);
+        }
+        if (f.positional().size() != 1) {
+            throw new UserError("start takes exactly one brief file (or - for stdin)");
+        }
+        var addDirs = f.get("add-dir").map(v -> List.of(v.split(","))).orElse(List.of());
+        for (var d : addDirs) {
+            if (!Path.of(d).isAbsolute() || !Files.isDirectory(Path.of(d))) {
+                throw new UserError("--add-dir must be existing absolute directories: " + d);
+            }
+        }
+        checkOmpFlags();
+        var resolved = ModelCatalog.load().resolve(model, thinking);
+        IntelliJ.preflight(project);
+        var brief = readArg(f.positional().getFirst(), true);
+
+        var id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        var runDir = STATE.resolve("runs").resolve(id);
+        Files.createDirectories(runDir);
+        Files.writeString(runDir.resolve("brief.md"), brief);
+        writeRunConfig(runDir, project, kind);
+
+        var review = new Review(id, kind, resolved.id(), thinking, project.toString(), String.join(",", addDirs),
+                f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
+        return runTurn(review, 1, brief, thinking, f.get("max-time").orElse(review.defaultMaxTime()));
+    }
+
+    /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result
+    /// itself after every turn (see [Chore#verify]).
+    static int chore(Flags f) throws IOException, InterruptedException {
+        var model = f.get("model").orElse(DEFAULT_CHORE_MODEL);
+        var project = Path.of(f.required("project", "absolute path of the git repo to work in"));
+        if (!project.isAbsolute() || !Files.isDirectory(project)) {
+            throw new UserError("--project must be an existing absolute directory: " + project);
+        }
+        if (f.positional().size() != 1) {
+            throw new UserError("chore takes exactly one brief file (or - for stdin)");
+        }
+        if (!AgyModels.load().contains(model)) {
+            throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
+        }
+        var brief = readArg(f.positional().getFirst(), true);
+        Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
+
+        var id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        var runDir = STATE.resolve("runs").resolve(id);
+        Files.createDirectories(runDir);
+        Files.writeString(runDir.resolve("brief.md"), brief);
+        Chore.Baseline.capture(project).save(runDir);
+        writeRunConfig(runDir, project, "chore");
+
+        var review = new Review(id, "chore", model, "-", project.toString(), "",
+                f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
+        return runTurn(review, 1, brief, "-", f.get("max-time").orElse(review.defaultMaxTime()));
+    }
+
+    static void preflight(Flags f) throws IOException, InterruptedException {
+        IntelliJ.preflight(Path.of(f.required("project", "absolute path of the IntelliJ project or module")));
+        System.out.println("ok");
+    }
+
+    /// One IdeaFacade4J tool call over stdio: handshake, tools/call, print the text result. Exit 1 if the tool reports an error.
+    /// `--project` fills the call's `project_path` when the json args leave it out.
+    static int facade(Flags f) throws IOException, InterruptedException {
+        var pos = f.positional();
+        if (pos.isEmpty()) {
+            throw new UserError("usage: xr facade [--project <dir>] <tool> [<json args>]   (tools: xr facade tools)");
+        }
+        var project = f.get("project");
+        var pb = new ProcessBuilder(IntelliJ.FACADE.toString()).redirectError(ProcessBuilder.Redirect.DISCARD);
+        pb.environment().put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
+        pb.environment().put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
+        var proc = pb.start();
+        try (var in = proc.inputReader(StandardCharsets.UTF_8); var out = proc.outputWriter(StandardCharsets.UTF_8)) {
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"xr\",\"version\":\"1\"}}}\n");
+            out.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
+            var listOnly = pos.getFirst().equals("tools");
+            if (listOnly) {
+                out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n");
+            } else {
+                var args = pos.size() > 1 ? pos.get(1) : "{}";
+                if (!(Json.parse(args) instanceof Json.Obj parsed)) throw new UserError("json args must be an object");
+                if (project.isPresent() && !parsed.fields().containsKey("project_path")) {
+                    var rest = args.strip().substring(1).strip();
+                    args = "{\"project_path\":" + Json.quote(project.get()) + (rest.equals("}") ? "}" : "," + rest);
+                }
+                out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":" + Json.quote(pos.getFirst())
+                        + ",\"arguments\":" + args + "}}\n");
+            }
+            out.flush();
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (!(Json.parse(line) instanceof Json.Obj m) || m.num("id") != 2) continue;
+                if (m.get("error") instanceof Json.Obj e) {
+                    System.out.println("error: " + e.str("message"));
+                    return 1;
+                }
+                var r = (Json.Obj) m.get("result");
+                if (listOnly) {
+                    ((Json.Arr) r.get("tools")).items().forEach(t -> {
+                        var to = (Json.Obj) t;
+                        var props = to.get("inputSchema") instanceof Json.Obj sch && sch.get("properties") instanceof Json.Obj pr
+                                ? String.join(",", pr.fields().keySet()) : "";
+                        System.out.println(to.str("name") + "  (" + props + ")");
+                    });
+                    return 0;
+                }
+                if (r.get("content") instanceof Json.Arr parts) {
+                    parts.items().forEach(p -> System.out.println(((Json.Obj) p).str("text")));
+                }
+                return r.get("isError") instanceof Json.Bool(var b) && b ? 1 : 0;
+            }
+            System.out.println("error: facade exited without a reply (run xr preflight --project " + project.orElse("<dir>") + ")");
+            return 1;
+        } finally {
+            proc.destroy();
+        }
+    }
+
+    static int ask(Flags f) throws IOException, InterruptedException {
+        var pos = f.positional();
+        if (pos.isEmpty() || pos.size() > 2) {
+            throw new UserError("ask takes [<review-id>] <message | @file>");
+        }
+        var review = Reviews.find(pos.size() == 2 ? pos.getFirst() : null);
+        if (review.session() == null) {
+            throw new UserError("review " + review.id() + " has no omp session id yet (first turn still running or failed)");
+        }
+        if (review.running()) {
+            throw new UserError("review " + review.id() + " is still running; wait for it to finish");
+        }
+        var message = readArg(pos.getLast(), false);
+        if (f.get("add-dir").isPresent()) {
+            var dirs = new java.util.LinkedHashSet<>(review.addDirs().isEmpty() ? List.<String>of() : List.of(review.addDirs().split(",")));
+            for (var d : f.get("add-dir").get().split(",")) {
+                if (!Path.of(d).isAbsolute() || !Files.isDirectory(Path.of(d))) {
+                    throw new UserError("--add-dir must be existing absolute directories: " + d);
+                }
+                dirs.add(d);
+            }
+            review = review.withAddDirs(String.join(",", dirs));
+        }
+        var thinking = review.turns().getLast().thinking();
+        if (f.get("thinking").isPresent() && review.kind().equals("chore")) {
+            throw new UserError("a chore has no --thinking: the agy model id carries its effort; start a new chore with another --model");
+        }
+        if (f.get("thinking").isPresent()) {
+            checkOmpFlags();
+            thinking = ModelCatalog.load().resolve(review.model(), f.get("thinking").get()).thinking().stream()
+                    .filter(f.get("thinking").get()::equals).findFirst().orElseThrow();
+        }
+        return runTurn(review, review.turns().size() + 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()));
+    }
+
+    static void status(Flags f) throws IOException {
+        var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
+        var turn = review.turns().getLast();
+        var log = Path.of(turn.log());
+        var events = EventLog.read(log);
+        var elapsed = Duration.between(Instant.parse(turn.started()),
+                turn.ended() == null ? Instant.now() : Instant.parse(turn.ended()));
+        System.out.printf("%-8s %s  %s%n", review.kind(), review.id(), review.title());
+        System.out.printf("model    %s  thinking=%s%n", review.model(), turn.thinking());
+        System.out.printf("project  %s%n", review.project());
+        System.out.printf("session  %s%n", Optional.ofNullable(review.session()).orElse("-"));
+        System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.state(), elapsed.toSeconds());
+        if (!review.kind().equals("chore")) {
+            System.out.printf("nav      %s%n", navMix(events.toolCalls()));
+        }
+        System.out.printf("tools    %d calls%s%n", events.toolCalls().size(),
+                events.toolCalls().isEmpty() ? "" : "  last: " + events.toolCalls().getLast());
+        System.out.printf("log      %s%n", log);
+    }
+
+    static void result(Flags f) throws IOException {
+        var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
+        var n = f.get("turn").map(Integer::parseInt).orElse(review.turns().size());
+        var turn = review.turns().stream().filter(t -> t.n() == n).findFirst()
+                .orElseThrow(() -> new UserError("no turn " + n + " in review " + review.id()));
+        var text = EventLog.read(Path.of(turn.log())).finalText();
+        System.out.println(text.isBlank() ? "(no assistant text; turn state=" + turn.state() + ")" : text);
+    }
+
+    static void list() throws IOException {
+        for (var r : Reviews.all().values()) {
+            var last = r.turns().getLast();
+            System.out.printf("%s  %-6s %-8s turns=%d  %s  %s%n", r.id(), r.kind(), last.state(), r.turns().size(), r.model(), r.title());
+        }
+    }
+
+    // ---------------------------------------------------------------- running omp
+
+    /// Owner rule: never more than one omp session at a time, across all reviews; likewise one agy session (agy's
+    /// terms ask for human-paced use). An omp session and an agy chore may run side by side.
+    static void ensureNoneRunning(Review review) throws IOException {
+        var running = Reviews.all().values().stream()
+                .filter(r -> r.running() && r.harness().equals(review.harness()))
+                .map(Review::id).toList();
+        if (!running.isEmpty()) {
+            throw new UserError("another " + review.harness() + " session is running (" + String.join(", ", running)
+                    + "); only one at a time. Wait for it to finish (xr status <id>).");
+        }
+    }
+
+    static int runTurn(Review review, int n, String message, String thinking, String maxTime) throws IOException, InterruptedException {
+        ensureNoneRunning(review);
+        var chore = review.kind().equals("chore");
+        if (n > 1 && !chore) {
+            IntelliJ.preflight(Path.of(review.project()));
+        }
+        var runDir = Path.of(review.runDir());
+        var log = runDir.resolve("turn-" + n + ".jsonl");
+        // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
+        Files.writeString(runDir.resolve("turn-" + n + "-message.md"), message);
+        writeRunConfig(runDir, Path.of(review.project()), review.kind()); // every turn gets the current nudge and overlay
+        var cmd = chore ? agyCommand(review, runDir, message, maxTime) : ompCommand(review, n, runDir, message, thinking, maxTime);
+
+        var pb = new ProcessBuilder(cmd)
+                .directory(Path.of(review.project()).toFile())
+                .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
+                .redirectOutput(log.toFile())
+                .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
+        if (!chore) {
+            var env = pb.environment();
+            env.put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
+            env.put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
+        }
+
+        if ("1".equals(System.getenv("XR_DRY_RUN"))) {
+            cmd.forEach(a -> System.out.println("argv: " + a));
+            System.out.println("cwd: " + review.project());
+            return 0;
+        }
+        var proc = pb.start();
+        var start = Map.<String, Object>of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
+                "pid", proc.pid(), "log", log.toString(), "thinking", thinking,
+                "addDirs", review.addDirs());
+        var startEv = new LinkedHashMap<String, Object>(start);
+        if (n == 1) {
+            startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
+                    "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind()));
+        }
+        Reviews.append(startEv);
+        System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind(), review.id(), n, proc.pid(), log);
+
+        var exit = proc.waitFor();
+        var events = EventLog.read(log);
+        var endEv = new LinkedHashMap<String, Object>(Map.of("ev", "end", "id", review.id(), "turn", n,
+                "ts", Instant.now().toString(), "exit", exit));
+        events.sessionId().ifPresent(s -> endEv.put("session", s));
+        Reviews.append(endEv);
+
+        System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind(), review.id(), n, exit, events.toolCalls().size(),
+                chore ? "" : "  nav: " + navMix(events.toolCalls()));
+        var text = events.finalText();
+        System.out.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
+        if (!chore) {
+            return exit;
+        }
+        // The chore's own report is not trusted: xr checks the tree and runs the acceptance command itself.
+        var verdict = Chore.verify(Path.of(review.project()), runDir, n);
+        System.out.println();
+        System.out.println(verdict.report());
+        return exit == 0 && verdict.passed() ? 0 : 1;
+    }
+
+    /// agy has no system-prompt flag, so the nudge leads the first message; resumed turns go to the same
+    /// conversation by id (never `-c`, which continues the workspace's newest one). `-p` takes the prompt as its
+    /// value, so it comes last.
+    static List<String> agyCommand(Review review, Path runDir, String message, String maxTime) throws IOException {
+        var cmd = new ArrayList<>(List.of("agy", "--model", review.model(), "--output-format", "stream-json",
+                "--disable-slash-commands", "--print-timeout", maxTime));
+        var prompt = message;
+        if (review.session() != null) {
+            cmd.addAll(List.of("--conversation", review.session()));
+        } else {
+            prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + message;
+        }
+        cmd.addAll(List.of("-p", prompt));
+        return cmd;
+    }
+
+    static List<String> ompCommand(Review review, int n, Path runDir, String message, String thinking, String maxTime)
+            throws IOException {
+        var cmd = new ArrayList<>(List.of("omp", "-p", "--mode", "json",
+                "--model", review.model(), "--thinking", thinking,
+                "--config", runDir.resolve("overlay.yml").toString(),
+                "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
+                "--max-time", maxTime));
+        for (var d : review.addDirs().isEmpty() ? new String[0] : review.addDirs().split(",")) {
+            cmd.addAll(List.of("--add-dir", d));
+        }
+        // Each run keeps its omp session in its own directory: in print mode omp otherwise continues the newest
+        // session for the working directory, so a new review or impl run landed inside the previous run's
+        // conversation (seen 2026-10-01). Runs created before this change have no such directory and keep
+        // resuming from omp's default one.
+        var sessions = runDir.resolve("sessions");
+        if (n == 1 || Files.isDirectory(sessions)) {
+            Files.createDirectories(sessions);
+            cmd.addAll(List.of("--session-dir", sessions.toString()));
+        }
+        if (review.session() != null) {
+            cmd.addAll(List.of("--resume", review.session()));
+        }
+        cmd.add(message);
+        return cmd;
+    }
+
+    /// Semantic (IDE symbol graph) vs text-search calls, so drift towards grep shows up after every turn.
+    static String navMix(List<String> tools) {
+        // Facade tools are labelled mcp__idea_facade4j_<tool> (see toolLabel); the older idea_<tool> names are kept for old logs.
+        long semantic = tools.stream().filter(t -> t.contains("facade4j_symbol") || t.contains("facade4j_find")
+                || t.contains("idea_symbol") || t.contains("idea_find")).count();
+        long text = tools.stream().filter(t -> t.contains("facade4j_search_text") || t.contains("idea_search_text")
+                || t.equals("grep") || t.equals("glob")).count();
+        return "semantic=" + semantic + " text=" + text + (text > 2 * Math.max(1, semantic) ? "  (text-heavy)" : "");
+    }
+
+    static void writeRunConfig(Path runDir, Path project, String kind) throws IOException {
+        // omp's default MCP startup window (250ms) is shorter than the facade's cold start.
+        Files.writeString(runDir.resolve("overlay.yml"), "mcp:\n  startupTimeoutMs: 15000\n");
+        var template = switch (kind) {
+            case "impl" -> template("nudge-impl.md");
+            case "chore" -> template("nudge-chore.md");
+            default -> template("nudge.md");
+        };
+        Files.writeString(runDir.resolve("nudge.md"), Files.readString(template).replace("{{PROJECT}}", project.toString()));
+    }
+
+    /// Fails fast if omp renamed the flags xr depends on, instead of wasting a model turn.
+    static void checkOmpFlags() throws IOException, InterruptedException {
+        var help = exec(List.of("omp", "--help"));
+        for (var flag : List.of("--model=", "--thinking=", "--mode=", "--resume=", "--config=", "--append-system-prompt=", "--max-time=",
+                "--session-dir=")) {
+            if (!help.contains(flag)) {
+                throw new UserError("omp --help no longer lists " + flag + "; update Xr.java");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- model catalog
+
+    record Model(String id, List<String> thinking) {}
+
+    record ModelCatalog(List<Model> models) {
+        static ModelCatalog load() throws IOException, InterruptedException {
+            // omp colours its table even when piped; strip ANSI SGR codes before parsing
+            var out = exec(List.of("omp", "models")).replaceAll("\u001B\\[[0-9;]*m", "");
+            var models = new ArrayList<Model>();
+            String provider = null;
+            for (var line : out.split("\n")) {
+                var header = line.strip();
+                if (header.matches("[\\w.-]+ \\(\\d+\\)")) {
+                    provider = header.substring(0, header.indexOf(' '));
+                } else if (provider != null && line.startsWith("│")) {
+                    var cols = line.split("│");
+                    if (cols.length < 5) continue;
+                    var name = cols[1].strip();
+                    if (name.isEmpty() || name.equals("model")) continue;
+                    var levels = List.of(cols[4].strip().split(",")).stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
+                    models.add(new Model(provider + "/" + name, levels));
+                }
+            }
+            return new ModelCatalog(List.copyOf(models));
+        }
+
+        /// Exact provider/id, or a bare id when it is unique; anything else lists valid choices.
+        Model resolve(String requested, String thinking) {
+            var matches = models.stream()
+                    .filter(m -> m.id().equals(requested) || m.id().endsWith("/" + requested))
+                    .toList();
+            if (matches.size() != 1) {
+                throw new UserError("unknown or ambiguous model '" + requested + "'. valid:\n  "
+                        + models.stream().map(Model::id).collect(Collectors.joining("\n  ")));
+            }
+            var model = matches.getFirst();
+            if (!model.thinking().contains(thinking)) {
+                throw new UserError("thinking '" + thinking + "' not supported by " + model.id() + "; valid: " + String.join(",", model.thinking()));
+            }
+            return model;
+        }
+    }
+
+    // ---------------------------------------------------------------- IntelliJ preflight
+
+    /// Verifies, before any model turn is spent, that IntelliJ is up, the project is open and indexed,
+    /// and the facade starts against it. Every failure names the fix.
+    static final class IntelliJ {
+        static final String INDEX_URL = System.getenv().getOrDefault("XR_INDEX_URL", "http://127.0.0.1:29170/index-mcp/streamable-http");
+        static final String NATIVE_URL = System.getenv().getOrDefault("XR_NATIVE_URL", "http://127.0.0.1:64342/stream");
+        static final Path FACADE = HOME.resolve("depot/personal/local-ai-tools/servers/IdeaFacade4J/bin/idea-facade4j");
+        static final Duration INDEX_WAIT = Duration.ofMinutes(3);
+
+        static void preflight(Path project) throws IOException, InterruptedException {
+            if (!project.isAbsolute() || !Files.isDirectory(project)) {
+                throw new UserError("project must be an existing absolute directory: " + project);
+            }
+            if ("1".equals(System.getenv("XR_NO_IDE"))) { // docs-only work: the session runs without IDE tools
+                System.err.println("xr: XR_NO_IDE=1, IntelliJ preflight skipped; the session has no IDE tools");
+                return;
+            }
+            var index = HttpMcp.connect(INDEX_URL, "IntelliJ Index MCP",
+                    "is IntelliJ running with Settings › Tools › Index MCP Server enabled?");
+            HttpMcp.connect(NATIVE_URL, "IntelliJ native MCP", "enable Settings › Tools › MCP Server in IntelliJ");
+
+            var status = index.call("ide_project_status", Map.of("project_path", project.toString()));
+            if (status.isError()) {
+                var detail = status.json() instanceof Json.Obj o ? o : null;
+                var msg = new StringBuilder(project + " is not an open IntelliJ project");
+                if (detail != null) {
+                    Optional.ofNullable(detail.str("message")).ifPresent(m -> msg.append("\n  ").append(m));
+                    Optional.ofNullable(detail.str("hint")).ifPresent(h -> msg.append("\n  hint: ").append(h));
+                    if (detail.get("available_projects") instanceof Json.Arr open) {
+                        msg.append("\n  open in IntelliJ (pass one of these, or a module path inside one):");
+                        open.items().forEach(p -> {
+                            if (p instanceof Json.Obj po) msg.append("\n    ").append(po.str("path"));
+                        });
+                    }
+                } else {
+                    msg.append(": ").append(status.text());
+                }
+                throw new UserError(msg.toString());
+            }
+
+            var deadline = Instant.now().plus(INDEX_WAIT);
+            while (true) {
+                var idx = index.call("ide_index_status", Map.of("project_path", project.toString()));
+                var busy = idx.json() instanceof Json.Obj o
+                        && (o.get("isDumbMode") instanceof Json.Bool(var d) && d || o.get("isIndexing") instanceof Json.Bool(var i) && i);
+                if (!busy) break;
+                if (Instant.now().isAfter(deadline)) {
+                    throw new UserError("IntelliJ is still indexing " + project + " after " + INDEX_WAIT.toMinutes() + "m; retry when indexing finishes");
+                }
+                System.err.println("xr: IntelliJ is indexing; waiting...");
+                Thread.sleep(3000);
+            }
+            probeFacade(project);
+        }
+
+        /// Starts the facade exactly as omp will, and completes an MCP handshake + tools/list.
+        static void probeFacade(Path project) throws IOException, InterruptedException {
+            if (!Files.isExecutable(FACADE)) {
+                throw new UserError("IdeaFacade4J launcher missing: " + FACADE + " (build it with ./mvnw package)");
+            }
+            var err = Files.createTempFile("xr-facade", ".err");
+            var pb = new ProcessBuilder(FACADE.toString()).redirectError(err.toFile());
+            pb.environment().put("IDEA_FACADE_INDEX_URL", INDEX_URL);
+            pb.environment().put("IDEA_FACADE_NATIVE_URL", NATIVE_URL);
+            var proc = pb.start();
+            try (var in = proc.inputReader(StandardCharsets.UTF_8); var out = proc.outputWriter(StandardCharsets.UTF_8)) {
+                out.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"xr-preflight\",\"version\":\"1\"}}}\n");
+                out.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
+                out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n");
+                out.flush();
+                var reader = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor().submit(() -> {
+                    String line;
+                    while ((line = in.readLine()) != null) {
+                        if (Json.parse(line) instanceof Json.Obj m && m.num("id") == 2) return m;
+                    }
+                    return null;
+                });
+                Json.Obj reply;
+                try {
+                    reply = reader.get(30, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    throw new UserError("IdeaFacade4J did not answer tools/list within 30s; stderr: " + tail(err));
+                } catch (java.util.concurrent.ExecutionException e) {
+                    throw new UserError("IdeaFacade4J sent unreadable output: " + e.getCause().getMessage());
+                }
+                if (reply == null) {
+                    throw new UserError(facadeCrash(tail(err)));
+                }
+                if (!(reply.get("result") instanceof Json.Obj r) || !(r.get("tools") instanceof Json.Arr tools) || tools.items().isEmpty()) {
+                    throw new UserError("IdeaFacade4J returned no tools");
+                }
+            } finally {
+                proc.destroy();
+                Files.deleteIfExists(err);
+            }
+        }
+
+        static String facadeCrash(String stderr) {
+            var m = java.util.regex.Pattern.compile("unknown upstream tool '([\\w-]+)'").matcher(stderr);
+            if (m.find()) {
+                var tool = m.group(1);
+                var where = tool.startsWith("ide_") ? "Settings › Tools › Index MCP Server › Exposed Tools" : "Settings › Tools › MCP Server";
+                return "IdeaFacade4J exited: IntelliJ does not expose '" + tool + "'. Enable it in " + where + " (then rerun; more may follow)";
+            }
+            return "IdeaFacade4J exited during startup: " + stderr;
+        }
+
+        static String tail(Path p) throws IOException {
+            var lines = Files.readAllLines(p).stream().filter(l -> !l.startsWith("SLF4J")).toList();
+            return String.join("\n", lines.subList(Math.max(0, lines.size() - 5), lines.size()));
+        }
+    }
+
+    record ToolResult(boolean isError, String text) {
+        Json json() {
+            try {
+                return Json.parse(text);
+            } catch (RuntimeException e) {
+                return new Json.Str(text);
+            }
+        }
+    }
+
+    /// Minimal streamable-HTTP MCP client: initialize once, then tools/call. Handles JSON and SSE replies.
+    record HttpMcp(java.net.http.HttpClient client, java.net.URI uri, String sessionId, String label) {
+        static HttpMcp connect(String url, String label, String fix) throws IOException, InterruptedException {
+            var client = java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+            var probe = new HttpMcp(client, java.net.URI.create(url), null, label);
+            java.net.http.HttpResponse<String> resp;
+            try {
+                resp = probe.post("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"xr-preflight\",\"version\":\"1\"}}}");
+            } catch (IOException e) {
+                throw new UserError(label + " not reachable at " + url + " (" + e.getClass().getSimpleName() + "); " + fix);
+            }
+            if (resp.statusCode() / 100 != 2) {
+                throw new UserError(label + " at " + url + " answered HTTP " + resp.statusCode() + "; " + fix);
+            }
+            var mcp = new HttpMcp(client, probe.uri(), resp.headers().firstValue("mcp-session-id").orElse(null), label);
+            mcp.post("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+            return mcp;
+        }
+
+        ToolResult call(String tool, Map<String, Object> args) throws IOException, InterruptedException {
+            var body = Json.write(Map.of("jsonrpc", "2.0", "id", 2, "method", "tools/call",
+                    "params", Map.of("name", tool, "arguments", args)));
+            var resp = post(body);
+            var reply = resp.body().lines()
+                    .map(l -> l.startsWith("data:") ? l.substring(5).strip() : l.strip())
+                    .filter(l -> l.startsWith("{"))
+                    .map(Json::parse)
+                    .filter(j -> j instanceof Json.Obj o && o.get("id") != null)
+                    .findFirst()
+                    .orElseThrow(() -> new UserError(label + " gave no reply to " + tool + " (HTTP " + resp.statusCode() + ")"));
+            var obj = (Json.Obj) reply;
+            if (obj.get("error") instanceof Json.Obj e) {
+                throw new UserError(label + " rejected " + tool + ": " + e.str("message") + " (tool disabled in IntelliJ settings?)");
+            }
+            if (!(obj.get("result") instanceof Json.Obj r)) {
+                throw new UserError(label + " sent a malformed reply to " + tool);
+            }
+            var text = r.get("content") instanceof Json.Arr parts
+                    ? parts.items().stream().filter(p -> p instanceof Json.Obj).map(p -> ((Json.Obj) p).str("text"))
+                    .filter(java.util.Objects::nonNull).collect(Collectors.joining("\n"))
+                    : "";
+            return new ToolResult(r.get("isError") instanceof Json.Bool(var b) && b, text);
+        }
+
+        java.net.http.HttpResponse<String> post(String body) throws IOException, InterruptedException {
+            var req = java.net.http.HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json, text/event-stream")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body));
+            if (sessionId != null) req.header("Mcp-Session-Id", sessionId);
+            return client.send(req.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    // ---------------------------------------------------------------- state location and migration
+
+    /// `$XDG_STATE_HOME`, or `~/.local/state` when it is unset or empty.
+    static Path stateHome() {
+        var xdg = System.getenv("XDG_STATE_HOME");
+        return xdg == null || xdg.isEmpty() ? HOME.resolve(".local/state") : Path.of(xdg);
+    }
+
+    /// A nudge template in the xr home. The wrapper sets XR_HOME; it is read here, not in a static field, so that usage() still works without it.
+    static Path template(String name) {
+        var home = System.getenv("XR_HOME");
+        if (home == null || home.isEmpty()) {
+            throw new UserError("XR_HOME is not set; run xr through the xr wrapper (~/.local/bin/xr, see tools/xr/README.md)");
+        }
+        return Path.of(home).resolve(name);
+    }
+
+    /// The old state dirs, first existing one wins. XR_LEGACY_STATE (tests) replaces the list.
+    static List<Path> legacyStateCandidates() {
+        var env = System.getenv("XR_LEGACY_STATE");
+        if (env != null && !env.isEmpty()) return List.of(Path.of(env));
+        return List.of(HOME.resolve("depot/personal/dotfiles/home_dir/.claude/skills/xreview/state"),
+                HOME.resolve(".claude/skills/xreview/state"));
+    }
+
+    /// Moves the legacy runs/ and reviews.jsonl into STATE once, then rewrites the legacy paths in reviews.jsonl.
+    /// Never merges into a STATE that already has reviews.
+    static void migrateLegacyState() throws IOException {
+        if (Files.exists(STATE.resolve("migrated-from"))) return;
+        Path legacy = null;
+        for (var candidate : legacyStateCandidates()) {
+            if (Files.isDirectory(candidate) && !candidate.toRealPath().equals(realPath(STATE))) {
+                legacy = candidate;
+                break;
+            }
+        }
+        if (legacy == null) return;
+        if (Files.isRegularFile(REVIEWS) && Files.size(REVIEWS) > 0) {
+            throw new UserError("both " + legacy + " and " + REVIEWS + " hold state and there is no migrated-from marker; "
+                    + "not merging. Move one of them aside and rerun.");
+        }
+        var legacyReal = legacy.toRealPath().toString();
+        Files.createDirectories(STATE);
+        for (var name : List.of("runs", "reviews.jsonl")) {
+            var src = legacy.resolve(name);
+            if (Files.exists(src)) moveTree(src, STATE.resolve(name));
+        }
+        if (Files.isRegularFile(REVIEWS)) {
+            var rewritten = Files.readString(REVIEWS).replace(legacyReal, STATE.toString()).replace(legacy.toString(), STATE.toString());
+            Files.writeString(REVIEWS, rewritten);
+        }
+        Files.writeString(STATE.resolve("migrated-from"), legacy + "\n");
+        System.err.println("xr: migrated state from " + legacy + " to " + STATE);
+    }
+
+    static Path realPath(Path p) throws IOException {
+        return Files.exists(p) ? p.toRealPath() : p.toAbsolutePath().normalize();
+    }
+
+    /// Files.move, or copy and delete when that fails across filesystems. A directory moves its entries one by one, so an existing target directory is merged into.
+    static void moveTree(Path src, Path dst) throws IOException {
+        if (Files.isDirectory(src)) {
+            Files.createDirectories(dst);
+            try (var entries = Files.list(src)) {
+                for (var entry : entries.toList()) moveTree(entry, dst.resolve(entry.getFileName().toString()));
+            }
+            Files.delete(src);
+            return;
+        }
+        try {
+            Files.move(src, dst);
+        } catch (IOException crossFilesystem) {
+            Files.copy(src, dst);
+            Files.delete(src);
+        }
+    }
+
+    // ---------------------------------------------------------------- review state
+
+    record Turn(int n, String started, String ended, Integer exit, long pid, String log, String thinking) {
+        String state() {
+            if (ended != null) return exit != null && exit == 0 ? "done" : "failed";
+            return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) ? "running" : "died";
+        }
+    }
+
+    /// A review or an implementation session (`kind`): one omp session, many turns.
+    record Review(String id, String kind, String model, String thinking, String project, String addDirs, String title,
+                  String runDir, String session, List<Turn> turns) {
+        boolean running() {
+            return !turns.isEmpty() && turns.getLast().state().equals("running");
+        }
+
+        String defaultMaxTime() {
+            return switch (kind) {
+                case "impl" -> DEFAULT_IMPL_MAX_TIME;
+                case "chore" -> DEFAULT_CHORE_MAX_TIME;
+                default -> DEFAULT_MAX_TIME;
+            };
+        }
+
+        /// The CLI that runs this kind: chores run in agy, everything else in omp.
+        String harness() {
+            return kind.equals("chore") ? "agy" : "omp";
+        }
+
+        Review withAddDirs(String dirs) {
+            return new Review(id, kind, model, thinking, project, dirs, title, runDir, session, turns);
+        }
+
+        Review withSession(String s) {
+            return new Review(id, kind, model, thinking, project, addDirs, title, runDir, s, turns);
+        }
+    }
+
+    static final class Reviews {
+        static synchronized void append(Map<String, Object> event) throws IOException {
+            Files.createDirectories(STATE);
+            Files.writeString(REVIEWS, Json.write(event) + "\n", StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        }
+
+        static Map<String, Review> all() throws IOException {
+            var out = new LinkedHashMap<String, Review>();
+            if (!Files.exists(REVIEWS)) return out;
+            for (var line : Files.readAllLines(REVIEWS)) {
+                if (line.isBlank() || !(Json.parse(line) instanceof Json.Obj ev)) continue;
+                var id = ev.str("id");
+                var n = (int) ev.num("turn");
+                switch (ev.str("ev")) {
+                    case "start" -> {
+                        var r = out.get(id);
+                        if (r == null) {
+                            // Runs logged before `kind` existed are reviews.
+                            r = new Review(id, Optional.ofNullable(ev.str("kind")).orElse("review"), ev.str("model"), ev.str("thinking"),
+                                    ev.str("project"), Optional.ofNullable(ev.str("addDirs")).orElse(""),
+                                    ev.str("title"), ev.str("runDir"), null, new ArrayList<>());
+                            out.put(id, r);
+                        }
+                        if (ev.str("addDirs") != null && !ev.str("addDirs").equals(r.addDirs())) {
+                            r = r.withAddDirs(ev.str("addDirs"));
+                            out.put(id, r);
+                        }
+                        r.turns().add(new Turn(n, ev.str("ts"), null, null, (long) ev.num("pid"), ev.str("log"),
+                                Optional.ofNullable(ev.str("thinking")).orElse(r.thinking())));
+                    }
+                    case "end" -> {
+                        var r = out.get(id);
+                        if (r == null) continue;
+                        r.turns().replaceAll(t -> t.n() == n
+                                ? new Turn(n, t.started(), ev.str("ts"), (int) ev.num("exit"), t.pid(), t.log(), t.thinking()) : t);
+                        if (ev.str("session") != null && r.session() == null) {
+                            out.put(id, r.withSession(ev.str("session")));
+                        }
+                    }
+                    default -> { }
+                }
+            }
+            return out;
+        }
+
+        static Review find(String id) throws IOException {
+            var all = all();
+            if (all.isEmpty()) throw new UserError("no reviews yet");
+            if (id == null || id.equals("last")) return all.values().stream().reduce((a, b) -> b).orElseThrow();
+            var r = all.get(id);
+            if (r == null) throw new UserError("no review " + id + "; see `xr list`");
+            return r;
+        }
+    }
+
+    // ---------------------------------------------------------------- omp event log
+
+    record EventLog(Optional<String> sessionId, List<String> toolCalls, String finalText) {
+        static EventLog read(Path log) throws IOException {
+            if (!Files.exists(log)) return new EventLog(Optional.empty(), List.of(), "");
+            String session = null;
+            var tools = new ArrayList<String>();
+            var text = "";
+            for (var line : Files.readAllLines(log)) {
+                if (line.isBlank() || !line.startsWith("{")) continue;
+                if (!(Json.parse(line) instanceof Json.Obj ev)) continue;
+                // agy stream-json: init carries the conversation id, a tool step is reported ACTIVE then DONE (count
+                // the DONE), and result carries the whole final response.
+                switch (Optional.ofNullable(ev.str("event")).orElse("")) {
+                    case "init" -> session = ev.str("conversation_id");
+                    case "step_update" -> {
+                        if (ev.get("step_update") instanceof Json.Obj step && "tool".equals(step.str("step_type"))
+                                && "DONE".equals(step.str("state"))) {
+                            tools.add(agyToolLabel(step));
+                        }
+                    }
+                    case "result" -> {
+                        if (ev.get("result") instanceof Json.Obj r && r.str("response") != null) text = r.str("response");
+                    }
+                    default -> { }
+                }
+                switch (Optional.ofNullable(ev.str("type")).orElse("")) {
+                    case "session" -> session = ev.str("id");
+                    case "tool_execution_start" -> tools.add(toolLabel(ev));
+                    case "message_end" -> {
+                        if (ev.get("message") instanceof Json.Obj msg && "assistant".equals(msg.str("role"))) {
+                            var t = assistantText(msg);
+                            if (!t.isBlank()) text = t;
+                        }
+                    }
+                    default -> { }
+                }
+            }
+            return new EventLog(Optional.ofNullable(session), List.copyOf(tools), text);
+        }
+
+        /// omp invokes MCP tools as read (schema) / write (call) on xd://mcp__<server>_<tool>; label those by tool and op.
+        static String toolLabel(Json.Obj ev) {
+            var name = Optional.ofNullable(ev.str("toolName")).orElse("?");
+            if (!(ev.get("args") instanceof Json.Obj args) || args.str("path") == null || !args.str("path").startsWith("xd://")) {
+                return name;
+            }
+            var target = args.str("path").substring("xd://".length());
+            if (!name.equals("write") || args.str("content") == null) {
+                return target + " (" + name + ")";
+            }
+            try {
+                return Json.parse(args.str("content")) instanceof Json.Obj call && call.str("op") != null
+                        ? target + " op=" + call.str("op") : target;
+            } catch (RuntimeException e) {
+                return target;
+            }
+        }
+
+        /// `run_command: <command line>`, `write_to_file: <target>`, or just the tool name.
+        static String agyToolLabel(Json.Obj step) {
+            var name = Optional.ofNullable(step.str("tool_name")).orElse("?");
+            if (!(step.get("tool_info") instanceof Json.Obj info) || !(info.get("parameters") instanceof Json.Obj p)) return name;
+            var detail = Optional.ofNullable(p.str("CommandLine")).or(() -> Optional.ofNullable(p.str("TargetFile")))
+                    .or(() -> Optional.ofNullable(p.str("AbsolutePath")));
+            return detail.map(d -> name + ": " + (d.length() > 100 ? d.substring(0, 100) + "…" : d)).orElse(name);
+        }
+
+        static String assistantText(Json.Obj msg) {
+            if (!(msg.get("content") instanceof Json.Arr parts)) return "";
+            return parts.items().stream()
+                    .filter(p -> p instanceof Json.Obj o && "text".equals(o.str("type")))
+                    .map(p -> ((Json.Obj) p).str("text"))
+                    .collect(Collectors.joining("\n"));
+        }
+    }
+
+    // ---------------------------------------------------------------- chores (agy)
+
+    /// `agy models` prints `<id>\t<label>` lines after a "Fetching…" banner.
+    static final class AgyModels {
+        static List<String> load() throws IOException, InterruptedException {
+            var models = exec(List.of("agy", "models")).lines()
+                    .filter(l -> l.contains("\t")).map(l -> l.substring(0, l.indexOf('\t')).strip()).toList();
+            if (models.isEmpty()) throw new UserError("`agy models` listed no models; is agy logged in?");
+            return models;
+        }
+    }
+
+    /// A chore brief's machine-checked parts: the files it may change (`## Files`, one path or glob per bullet,
+    /// relative to the project) and the command that proves it done (`## Acceptance`, the first fenced block).
+    record Chore(List<String> files, String acceptance) {
+
+        static Chore parse(String brief) {
+            var files = new ArrayList<String>();
+            String acceptance = null;
+            String section = "";
+            var fence = new StringBuilder();
+            var inFence = false;
+            for (var line : brief.lines().toList()) {
+                if (!inFence && line.startsWith("#")) {
+                    section = line.replaceFirst("^#+\\s*", "").strip().toLowerCase();
+                    continue;
+                }
+                if (section.equals("files") && line.strip().startsWith("- ")) {
+                    files.add(line.strip().substring(2).strip().replace("`", ""));
+                } else if (section.equals("acceptance") && acceptance == null && line.strip().startsWith("```")) {
+                    if (inFence) {
+                        acceptance = fence.toString();
+                    }
+                    inFence = !inFence;
+                } else if (inFence) {
+                    fence.append(line).append('\n');
+                }
+            }
+            if (files.isEmpty()) {
+                throw new UserError("the brief needs a \"## Files\" section listing, one per \"- \" bullet, every path or glob the chore may change");
+            }
+            if (acceptance == null || acceptance.isBlank()) {
+                throw new UserError("the brief needs a \"## Acceptance\" section with a fenced shell block that exits 0 when the chore is done");
+            }
+            for (var f : files) {
+                if (f.startsWith("/") || f.contains("..")) throw new UserError("Files entries are project-relative: " + f);
+            }
+            return new Chore(List.copyOf(files), acceptance);
+        }
+
+        boolean allows(String path) {
+            var p = Path.of(path);
+            return files.stream().anyMatch(g -> g.equals(path)
+                    || java.nio.file.FileSystems.getDefault().getPathMatcher("glob:" + g).matches(p));
+        }
+
+        /// The tree before the chore: HEAD, branch, and a content hash of every path git reports as changed, so a
+        /// chore that starts on a dirty tree (an uncommitted brief, say) is judged only by what it changed itself.
+        record Baseline(String head, String branch, Map<String, String> dirty) {
+            static Baseline capture(Path project) throws IOException, InterruptedException {
+                var head = git(project, "rev-parse", "HEAD");
+                if (head.startsWith("fatal")) throw new UserError(project + " is not a git repository with a commit");
+                return new Baseline(head, git(project, "rev-parse", "--abbrev-ref", "HEAD"), dirtyHashes(project));
+            }
+
+            void save(Path runDir) throws IOException {
+                Files.writeString(runDir.resolve("baseline.json"),
+                        Json.write(Map.of("head", head, "branch", branch, "dirty", dirty)));
+            }
+
+            static Baseline load(Path runDir) throws IOException {
+                var o = (Json.Obj) Json.parse(Files.readString(runDir.resolve("baseline.json")));
+                var dirty = new LinkedHashMap<String, String>();
+                ((Json.Obj) o.get("dirty")).fields().forEach((k, v) -> dirty.put(k, ((Json.Str) v).value()));
+                return new Baseline(o.str("head"), o.str("branch"), dirty);
+            }
+        }
+
+        record Verdict(boolean passed, String report) {}
+
+        /// HEAD and branch unchanged, nothing outside `## Files` changed since the baseline, and the acceptance
+        /// command exits 0 within [#ACCEPTANCE_TIMEOUT]. Its output goes to `turn-N-acceptance.log`.
+        static Verdict verify(Path project, Path runDir, int n) throws IOException, InterruptedException {
+            var spec = parse(Files.readString(runDir.resolve("brief.md")));
+            var base = Baseline.load(runDir);
+            var lines = new ArrayList<String>();
+            var ok = true;
+
+            var head = git(project, "rev-parse", "HEAD");
+            var branch = git(project, "rev-parse", "--abbrev-ref", "HEAD");
+            if (!head.equals(base.head()) || !branch.equals(base.branch())) {
+                ok = false;
+                lines.add("FAIL head/branch moved: " + base.branch() + "@" + abbrev(base.head()) + " -> " + branch + "@" + abbrev(head));
+            } else {
+                lines.add("ok   head/branch unchanged: " + branch + "@" + abbrev(head));
+            }
+
+            var now = dirtyHashes(project);
+            var changed = new java.util.TreeSet<String>();
+            now.forEach((p, h) -> {
+                if (!h.equals(base.dirty().get(p))) changed.add(p);
+            });
+            base.dirty().keySet().stream().filter(p -> !now.containsKey(p)).forEach(changed::add); // reverted to HEAD
+            var outside = changed.stream().filter(p -> !spec.allows(p)).toList();
+            if (!outside.isEmpty()) {
+                ok = false;
+                lines.add("FAIL changed outside Files: " + String.join(", ", outside));
+            }
+            lines.add((outside.isEmpty() ? "ok   " : "     ") + "changed " + changed.size() + " file(s)"
+                    + (changed.isEmpty() ? "" : ": " + String.join(", ", changed)));
+
+            var accLog = runDir.resolve("turn-" + n + "-acceptance.log");
+            var proc = new ProcessBuilder("bash", "-c", spec.acceptance()).directory(project.toFile())
+                    .redirectErrorStream(true).redirectOutput(accLog.toFile())
+                    .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())).start();
+            String acc;
+            if (!proc.waitFor(ACCEPTANCE_TIMEOUT.toSeconds(), java.util.concurrent.TimeUnit.SECONDS)) {
+                proc.descendants().forEach(ProcessHandle::destroyForcibly);
+                proc.destroyForcibly();
+                ok = false;
+                acc = "FAIL acceptance timed out after " + ACCEPTANCE_TIMEOUT.toMinutes() + "m";
+            } else if (proc.exitValue() != 0) {
+                ok = false;
+                acc = "FAIL acceptance exit " + proc.exitValue();
+            } else {
+                acc = "ok   acceptance exit 0";
+            }
+            var out = Files.readAllLines(accLog);
+            lines.add(acc + "  (" + accLog + ")");
+            out.subList(Math.max(0, out.size() - 15), out.size()).forEach(l -> lines.add("     | " + l));
+
+            lines.addFirst("verify: " + (ok ? "PASSED" : "FAILED"));
+            return new Verdict(ok, String.join("\n", lines));
+        }
+
+        /// Every path `git status` reports (untracked included), with a hash of its content or "deleted".
+        static Map<String, String> dirtyHashes(Path project) throws IOException, InterruptedException {
+            var p = new ProcessBuilder("git", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+                    .directory(project.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            var raw = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            p.waitFor();
+            var paths = new ArrayList<String>();
+            var entries = raw.split("\0");
+            for (int i = 0; i < entries.length; i++) {
+                var e = entries[i];
+                if (e.length() < 4) continue;
+                paths.add(e.substring(3));
+                if (e.charAt(0) == 'R' || e.charAt(0) == 'C') paths.add(entries[++i]); // the rename's source follows
+            }
+            var out = new java.util.TreeMap<String, String>();
+            for (var path : paths) {
+                var file = project.resolve(path);
+                out.put(path, Files.isRegularFile(file) ? sha256(Files.readAllBytes(file)) : "deleted");
+            }
+            return out;
+        }
+
+        static String sha256(byte[] bytes) {
+            try {
+                return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        static String git(Path project, String... args) throws IOException, InterruptedException {
+            var cmd = new ArrayList<>(List.of("git", "-C", project.toString()));
+            cmd.addAll(List.of(args));
+            return exec(cmd).strip();
+        }
+
+        static String abbrev(String sha) {
+            return sha.length() > 10 ? sha.substring(0, 10) : sha;
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    static final class UserError extends RuntimeException {
+        UserError(String message) {
+            super(message);
+        }
+    }
+
+    record Flags(Map<String, String> named, List<String> positional) {
+        static Flags parse(List<String> args) {
+            var named = new LinkedHashMap<String, String>();
+            var pos = new ArrayList<String>();
+            for (int i = 0; i < args.size(); i++) {
+                var a = args.get(i);
+                if (a.startsWith("--") && a.length() > 2) {
+                    var eq = a.indexOf('=');
+                    if (eq > 0) {
+                        named.put(a.substring(2, eq), a.substring(eq + 1));
+                    } else if (i + 1 < args.size()) {
+                        named.put(a.substring(2), args.get(++i));
+                    } else {
+                        throw new UserError("flag " + a + " needs a value");
+                    }
+                } else {
+                    pos.add(a);
+                }
+            }
+            return new Flags(named, pos);
+        }
+
+        Optional<String> get(String name) {
+            return Optional.ofNullable(named.get(name));
+        }
+
+        String required(String name, String hint) {
+            return get(name).orElseThrow(() -> new UserError("--" + name + " is required (" + hint + ")"));
+        }
+    }
+
+    static String readArg(String arg, boolean fileByDefault) throws IOException {
+        if (arg.equals("-")) return new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
+        if (arg.startsWith("@")) return Files.readString(Path.of(arg.substring(1)));
+        return fileByDefault ? Files.readString(Path.of(arg)) : arg;
+    }
+
+    static String firstLine(String s) {
+        var line = s.strip().lines().findFirst().orElse("review").replaceFirst("^#+\\s*", "");
+        return line.length() > 80 ? line.substring(0, 80) : line;
+    }
+
+    static String exec(List<String> cmd) throws IOException, InterruptedException {
+        var p = new ProcessBuilder(cmd).redirectErrorStream(true)
+                .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())).start();
+        var out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        p.waitFor();
+        return out;
+    }
+
+    // ---------------------------------------------------------------- minimal JSON
+
+    sealed interface Json {
+        record Obj(Map<String, Json> fields) implements Json {
+            Json get(String k) {
+                return fields.get(k);
+            }
+
+            String str(String k) {
+                return fields.get(k) instanceof Str(var s) ? s : null;
+            }
+
+            double num(String k) {
+                return fields.get(k) instanceof Num(var d) ? d : 0;
+            }
+        }
+
+        record Arr(List<Json> items) implements Json {}
+
+        record Str(String value) implements Json {}
+
+        record Num(double value) implements Json {}
+
+        record Bool(boolean value) implements Json {}
+
+        record Null() implements Json {}
+
+        static Json parse(String s) {
+            var p = new Parser(s);
+            var v = p.value();
+            p.ws();
+            if (p.i != s.length()) throw new IllegalArgumentException("trailing data at " + p.i);
+            return v;
+        }
+
+        static String write(Object v) {
+            return switch (v) {
+                case null -> "null";
+                case String s -> quote(s);
+                case Number n -> n.toString();
+                case Boolean b -> b.toString();
+                case Map<?, ?> m -> m.entrySet().stream()
+                        .map(e -> quote(e.getKey().toString()) + ":" + write(e.getValue()))
+                        .collect(Collectors.joining(",", "{", "}"));
+                case List<?> l -> l.stream().map(Json::write).collect(Collectors.joining(",", "[", "]"));
+                default -> quote(v.toString());
+            };
+        }
+
+        static String quote(String s) {
+            var b = new StringBuilder("\"");
+            for (var c : s.toCharArray()) {
+                switch (c) {
+                    case '"' -> b.append("\\\"");
+                    case '\\' -> b.append("\\\\");
+                    case '\n' -> b.append("\\n");
+                    case '\r' -> b.append("\\r");
+                    case '\t' -> b.append("\\t");
+                    default -> {
+                        if (c < 0x20) b.append("\\u%04x".formatted((int) c));
+                        else b.append(c);
+                    }
+                }
+            }
+            return b.append('"').toString();
+        }
+
+        final class Parser {
+            final String s;
+            int i;
+
+            Parser(String s) {
+                this.s = s;
+            }
+
+            void ws() {
+                while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
+            }
+
+            Json value() {
+                ws();
+                if (i >= s.length()) throw new IllegalArgumentException("unexpected end");
+                return switch (s.charAt(i)) {
+                    case '{' -> obj();
+                    case '[' -> arr();
+                    case '"' -> new Str(str());
+                    case 't' -> lit("true", new Bool(true));
+                    case 'f' -> lit("false", new Bool(false));
+                    case 'n' -> lit("null", new Null());
+                    default -> num();
+                };
+            }
+
+            Json lit(String word, Json v) {
+                if (!s.startsWith(word, i)) throw new IllegalArgumentException("bad literal at " + i);
+                i += word.length();
+                return v;
+            }
+
+            Obj obj() {
+                var m = new LinkedHashMap<String, Json>();
+                i++;
+                ws();
+                if (s.charAt(i) == '}') {
+                    i++;
+                    return new Obj(m);
+                }
+                while (true) {
+                    ws();
+                    var k = str();
+                    ws();
+                    expect(':');
+                    m.put(k, value());
+                    ws();
+                    if (s.charAt(i) == ',') {
+                        i++;
+                        continue;
+                    }
+                    expect('}');
+                    return new Obj(m);
+                }
+            }
+
+            Arr arr() {
+                var l = new ArrayList<Json>();
+                i++;
+                ws();
+                if (s.charAt(i) == ']') {
+                    i++;
+                    return new Arr(l);
+                }
+                while (true) {
+                    l.add(value());
+                    ws();
+                    if (s.charAt(i) == ',') {
+                        i++;
+                        continue;
+                    }
+                    expect(']');
+                    return new Arr(l);
+                }
+            }
+
+            String str() {
+                expect('"');
+                var b = new StringBuilder();
+                while (true) {
+                    var c = s.charAt(i++);
+                    if (c == '"') return b.toString();
+                    if (c != '\\') {
+                        b.append(c);
+                        continue;
+                    }
+                    var e = s.charAt(i++);
+                    switch (e) {
+                        case 'n' -> b.append('\n');
+                        case 't' -> b.append('\t');
+                        case 'r' -> b.append('\r');
+                        case 'b' -> b.append('\b');
+                        case 'f' -> b.append('\f');
+                        case 'u' -> {
+                            b.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                            i += 4;
+                        }
+                        default -> b.append(e);
+                    }
+                }
+            }
+
+            Num num() {
+                int st = i;
+                while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
+                if (st == i) throw new IllegalArgumentException("unexpected '" + s.charAt(i) + "' at " + i);
+                return new Num(Double.parseDouble(s.substring(st, i)));
+            }
+
+            void expect(char c) {
+                if (s.charAt(i) != c) throw new IllegalArgumentException("expected '" + c + "' at " + i);
+                i++;
+            }
+        }
+    }
+}

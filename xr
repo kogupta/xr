@@ -1,0 +1,4 @@
+#!/bin/sh
+XR_HOME="$(dirname "$(readlink -f "$0")")"
+export XR_HOME
+exec java "$XR_HOME/Xr.java" "$@"

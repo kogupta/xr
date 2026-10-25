@@ -1,0 +1,121 @@
+package xr;
+
+import static xr.Xr.*;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
+
+// ---------------------------------------------------------------- IntelliJ preflight
+
+/// Verifies, before any model turn is spent, that IntelliJ is up, the project is open and indexed, and the facade starts against it. Every failure names the fix.
+final class IntelliJ {
+    static final String INDEX_URL = System.getenv().getOrDefault("XR_INDEX_URL", "http://127.0.0.1:29170/index-mcp/streamable-http");
+    static final String NATIVE_URL = System.getenv().getOrDefault("XR_NATIVE_URL", "http://127.0.0.1:64342/stream");
+    static final Path FACADE = HOME.resolve("depot/personal/local-ai-tools/servers/IdeaFacade4J/bin/idea-facade4j");
+    static final Duration INDEX_WAIT = Duration.ofMinutes(3);
+
+    static void preflight(Path project) throws IOException, InterruptedException {
+        if (!project.isAbsolute() || !Files.isDirectory(project)) {
+            throw new UserError("project must be an existing absolute directory: " + project);
+        }
+        var index = HttpMcp.connect(INDEX_URL, "IntelliJ Index MCP",
+                "is IntelliJ running with Settings › Tools › Index MCP Server enabled?");
+        HttpMcp.connect(NATIVE_URL, "IntelliJ native MCP", "enable Settings › Tools › MCP Server in IntelliJ");
+
+        var status = index.call("ide_project_status", Map.of("project_path", project.toString()));
+        if (status.isError()) {
+            var detail = status.json() instanceof Json.Obj o ? o : null;
+            var msg = new StringBuilder(project + " is not an open IntelliJ project");
+            if (detail != null) {
+                Optional.ofNullable(detail.str("message")).ifPresent(m -> msg.append("\n  ").append(m));
+                Optional.ofNullable(detail.str("hint")).ifPresent(h -> msg.append("\n  hint: ").append(h));
+                if (detail.get("available_projects") instanceof Json.Arr open) {
+                    msg.append("\n  open in IntelliJ (pass one of these, or a module path inside one):");
+                    open.items().forEach(p -> {
+                        if (p instanceof Json.Obj po) msg.append("\n    ").append(po.str("path"));
+                    });
+                }
+            } else {
+                msg.append(": ").append(status.text());
+            }
+            throw new UserError(msg.toString());
+        }
+
+        var deadline = Instant.now().plus(INDEX_WAIT);
+        while (true) {
+            var idx = index.call("ide_index_status", Map.of("project_path", project.toString()));
+            var busy = idx.json() instanceof Json.Obj o
+                    && (o.get("isDumbMode") instanceof Json.Bool(var d) && d || o.get("isIndexing") instanceof Json.Bool(var i) && i);
+            if (!busy) break;
+            if (Instant.now().isAfter(deadline)) {
+                throw new UserError("IntelliJ is still indexing " + project + " after " + INDEX_WAIT.toMinutes() + "m; retry when indexing finishes");
+            }
+            System.err.println("xr: IntelliJ is indexing; waiting...");
+            Thread.sleep(3000);
+        }
+        probeFacade(project);
+    }
+
+    /// Starts the facade exactly as omp will, and completes an MCP handshake + tools/list.
+    static void probeFacade(Path project) throws IOException, InterruptedException {
+        if (!Files.isExecutable(FACADE)) {
+            throw new UserError("IdeaFacade4J launcher missing: " + FACADE + " (build it with ./mvnw package)");
+        }
+        var err = Files.createTempFile("xr-facade", ".err");
+        var pb = new ProcessBuilder(FACADE.toString()).redirectError(err.toFile());
+        pb.environment().put("IDEA_FACADE_INDEX_URL", INDEX_URL);
+        pb.environment().put("IDEA_FACADE_NATIVE_URL", NATIVE_URL);
+        var proc = pb.start();
+        try (var in = proc.inputReader(StandardCharsets.UTF_8); var out = proc.outputWriter(StandardCharsets.UTF_8)) {
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"xr-preflight\",\"version\":\"1\"}}}\n");
+            out.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n");
+            out.flush();
+            var reader = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor().submit(() -> {
+                String line;
+                while ((line = in.readLine()) != null) {
+                    if (Json.parse(line) instanceof Json.Obj m && m.num("id") == 2) return m;
+                }
+                return null;
+            });
+            Json.Obj reply;
+            try {
+                reply = reader.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                throw new UserError("IdeaFacade4J did not answer tools/list within 30s; stderr: " + tail(err));
+            } catch (java.util.concurrent.ExecutionException e) {
+                throw new UserError("IdeaFacade4J sent unreadable output: " + e.getCause().getMessage());
+            }
+            if (reply == null) {
+                throw new UserError(facadeCrash(tail(err)));
+            }
+            if (!(reply.get("result") instanceof Json.Obj r) || !(r.get("tools") instanceof Json.Arr tools) || tools.items().isEmpty()) {
+                throw new UserError("IdeaFacade4J returned no tools");
+            }
+        } finally {
+            proc.destroy();
+            Files.deleteIfExists(err);
+        }
+    }
+
+    static String facadeCrash(String stderr) {
+        var m = java.util.regex.Pattern.compile("unknown upstream tool '([\\w-]+)'").matcher(stderr);
+        if (m.find()) {
+            var tool = m.group(1);
+            var where = tool.startsWith("ide_") ? "Settings › Tools › Index MCP Server › Exposed Tools" : "Settings › Tools › MCP Server";
+            return "IdeaFacade4J exited: IntelliJ does not expose '" + tool + "'. Enable it in " + where + " (then rerun; more may follow)";
+        }
+        return "IdeaFacade4J exited during startup: " + stderr;
+    }
+
+    static String tail(Path p) throws IOException {
+        var lines = Files.readAllLines(p).stream().filter(l -> !l.startsWith("SLF4J")).toList();
+        return String.join("\n", lines.subList(Math.max(0, lines.size() - 5), lines.size()));
+    }
+}

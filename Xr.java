@@ -32,7 +32,7 @@ public final class Xr {
     static final String DEFAULT_CHORE_MODEL = "gemini-3.8-flash-medium";
     static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
     static final List<String> COMMANDS = List.of("models", "preflight", "facade", "start", "impl", "chore", "agy-models",
-            "ask", "status", "result", "list");
+            "ask", "status", "result", "list", "plan", "verdict-check");
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
@@ -48,12 +48,14 @@ public final class Xr {
                 case "facade" -> System.exit(facade(Flags.parse(rest)));
                 case "start" -> System.exit(start(Flags.parse(rest), "review"));
                 case "impl" -> System.exit(start(Flags.parse(rest), "impl"));
+                case "plan" -> System.exit(start(Flags.parse(rest), "plan"));
                 case "chore" -> System.exit(chore(Flags.parse(rest)));
                 case "agy-models" -> AgyModels.load().forEach(System.out::println);
                 case "ask" -> System.exit(ask(Flags.parse(rest)));
                 case "status" -> status(Flags.parse(rest));
                 case "result" -> result(Flags.parse(rest));
                 case "list" -> list();
+                case "verdict-check" -> System.exit(verdictCheck(Flags.parse(rest)));
                 default -> {
                     usage();
                     System.exit(2);
@@ -78,6 +80,14 @@ public final class Xr {
                   xr impl  (same flags as start; --max-time defaults to 90m)
                            an implementation session: may edit the project, never commits; a claude impl brief needs
                            a "## Build" section with the build and test command
+                  xr plan --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
+                           --plan <abs path of the plan file> [--no-loop] [--max-rounds 5] [--title <t>] [--add-dir <abs dir>[,...]]
+                           [--max-time 45m] [--ide auto|require|off] <brief.md | ->
+                           a read-only reviewer of the plan file. Each turn ends with a verdict: AGREE, REVISE or BLOCKED.
+                           Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 6 REVISE at the round limit, 1 run failed.
+                           Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
+                           finding: `F1: accepted|rejected|superseded - <reason>`
+                  xr verdict-check <file>                    the verdict of a saved final answer (exit 0, 3, 4 or 5)
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
@@ -86,7 +96,7 @@ public final class Xr {
                   xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|off]
                                              (--thinking changes effort for this and later turns; same model;
-                                              a review stays a review, an impl session stays an impl session)
+                                              a review stays a review, an impl session stays an impl session, a plan stays a plan)
                   xr status [<review-id>]
                   xr result [<review-id>] [--turn N]
                   xr list
@@ -106,7 +116,7 @@ public final class Xr {
         catalog.models().forEach(m -> System.out.println(m.id() + "  thinking: " + String.join(",", m.thinking())));
     }
 
-    /// `kind` is "review" (read-only by instruction, nudge.md) or "impl" (may edit, never commits, nudge-impl.md).
+    /// `kind` is "review" (read-only by instruction, nudge.md), "impl" (may edit, never commits, nudge-impl.md) or "plan" (read-only, ends with a verdict; see [#planRound]).
     static int start(Flags f, String kind) throws IOException, InterruptedException {
         var asked = ModelArg.parse(f.required("model", "pick one from `xr models`"));
         var harness = Harness.named(asked.harness().orElse("omp"));
@@ -120,6 +130,7 @@ public final class Xr {
         if (f.positional().size() != 1) {
             throw new UserError("start takes exactly one brief file (or - for stdin)");
         }
+        var plan = kind.equals("plan") ? PlanSpec.parse(f) : null;
         var addDirs = f.get("add-dir").map(v -> List.of(v.split(","))).orElse(List.of());
         for (var d : addDirs) {
             if (!Path.of(d).isAbsolute() || !Files.isDirectory(Path.of(d))) {
@@ -140,8 +151,9 @@ public final class Xr {
         writeRunConfig(runDir, project, kind, ide);
 
         var review = new Review(id, kind, harness.name(), resolved.id(), thinking, project.toString(), String.join(",", addDirs), mode,
-                f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
-        return runTurn(review, 1, brief, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
+                f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>(), plan);
+        var message = plan == null ? brief : "Plan file: " + plan.path() + "\n\n" + brief;
+        return runTurn(review, 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
     }
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result
@@ -249,6 +261,11 @@ public final class Xr {
             throw new UserError("review " + review.id() + " is still running; wait for it to finish");
         }
         var message = readArg(pos.getLast(), false);
+        var dispositions = List.<Disposition>of();
+        if (review.plan() != null) {
+            dispositions = planDispositions(review, message);
+            message = "Plan file (read it again, the planner may have changed it): " + review.plan().path() + "\n\n" + message;
+        }
         if (f.get("add-dir").isPresent()) {
             var dirs = new java.util.LinkedHashSet<>(review.addDirs().isEmpty() ? List.<String>of() : List.of(review.addDirs().split(",")));
             for (var d : f.get("add-dir").get().split(",")) {
@@ -273,7 +290,7 @@ public final class Xr {
         }
         review = review.withIde(requestedIde(f, review.ide()));
         var ide = !review.kind().equals("chore") && ideFor(review.harness(), review.ide(), Path.of(review.project()));
-        return runTurn(review, review.turns().size() + 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
+        return runTurn(review, review.turns().size() + 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide, dispositions);
     }
 
     static void status(Flags f) throws IOException {
@@ -288,6 +305,13 @@ public final class Xr {
         System.out.printf("project  %s%n", review.project());
         System.out.printf("session  %s%n", Optional.ofNullable(review.session()).orElse("-"));
         System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.state(), elapsed.toSeconds());
+        if (review.plan() != null) {
+            var lines = verdictLines(review.id());
+            var last = lines.isEmpty() ? "none" : ((Json.Obj) Json.parse(lines.getLast())).str("verdict");
+            var open = openIds(lastValidVerdict(review.id()));
+            System.out.printf("round    %d/%d  last=%s  open=%s%n", turn.n(), review.plan().maxRounds(), last,
+                    open.isEmpty() ? "-" : String.join(",", open));
+        }
         if (!review.kind().equals("chore") && review.ide() != Ide.OFF) {
             System.out.printf("nav      %s%n", navMix(events.toolCalls()));
         }
@@ -298,6 +322,13 @@ public final class Xr {
 
     static void result(Flags f) throws IOException {
         var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
+        if (f.get("json").isPresent()) {
+            if (review.plan() == null) throw new UserError("--json prints a plan verdict; review " + review.id() + " is not a plan");
+            var lines = verdictLines(review.id());
+            if (lines.isEmpty()) throw new UserError("review " + review.id() + " has no verdict yet");
+            System.out.println(lines.getLast());
+            return;
+        }
         var n = f.get("turn").map(Integer::parseInt).orElse(review.turns().size());
         var turn = review.turns().stream().filter(t -> t.n() == n).findFirst()
                 .orElseThrow(() -> new UserError("no turn " + n + " in review " + review.id()));
@@ -339,14 +370,22 @@ public final class Xr {
     }
 
     static int runTurn(Review review, int n, String message, String thinking, String maxTime, boolean ide) throws IOException, InterruptedException {
+        return runTurn(review, n, message, thinking, maxTime, ide, List.of());
+    }
+
+    /// `dispositions` are the answers to the open findings of a plan round; they are recorded with the turn's start.
+    static int runTurn(Review review, int n, String message, String thinking, String maxTime, boolean ide, List<Disposition> dispositions)
+            throws IOException, InterruptedException {
         var chore = review.kind().equals("chore");
         var runDir = Path.of(review.runDir());
         var log = runDir.resolve("turn-" + n + ".jsonl");
         var harness = review.harness();
         var lock = launchLock(harness.name());
         Process proc;
+        String planSha = null;
         try {
             ensureNoneRunning(review);
+            if (review.plan() != null) planSha = Chore.sha256(Files.readAllBytes(Path.of(review.plan().path())));
             // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
             Files.writeString(runDir.resolve("turn-" + n + "-message.md"), message);
             writeRunConfig(runDir, Path.of(review.project()), review.kind(), ide); // every turn gets the current nudge and overlay
@@ -375,8 +414,14 @@ public final class Xr {
                 startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
                         "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind(),
                         "harness", review.harnessName()));
+                if (review.plan() != null) {
+                    startEv.put("plan", review.plan().path());
+                    startEv.put("loop", review.plan().loop());
+                    startEv.put("maxRounds", review.plan().maxRounds());
+                }
             }
             Reviews.append(startEv);
+            if (!dispositions.isEmpty()) Reviews.append(dispositionsEvent(review.id(), n, dispositions));
         } finally {
             lock.channel().close(); // releases the launch lock
         }
@@ -393,6 +438,7 @@ public final class Xr {
                 ide ? "  nav: " + navMix(events.toolCalls()) : "");
         var text = events.finalText();
         System.out.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
+        if (review.kind().equals("plan")) return planRound(review, n, exit, events, planSha);
         if (!chore) {
             return exit;
         }
@@ -441,7 +487,12 @@ public final class Xr {
         }
     }
 
-    record TurnResult(Optional<String> sessionId, String finalText, List<String> toolCalls) {}
+    /// `structured` is the claude result event's structured_output object, when the turn has one.
+    record TurnResult(Optional<String> sessionId, String finalText, List<String> toolCalls, Optional<Json> structured) {
+        TurnResult(Optional<String> sessionId, String finalText, List<String> toolCalls) {
+            this(sessionId, finalText, toolCalls, Optional.empty());
+        }
+    }
 
     record Omp() implements Harness {
         public String name() {
@@ -554,15 +605,24 @@ public final class Xr {
             var sandbox = review.kind().equals("impl") ? "workspace-write" : "read-only";
             var last = runDir.resolve("turn-" + n + "-last.md").toString();
             var effort = "model_reasoning_effort=\"" + thinking + "\"";
+            var schema = review.kind().equals("plan")
+                    ? List.of("--output-schema", template("plan-verdict.schema.json").toAbsolutePath().toString())
+                    : List.<String>of();
             if (review.session() == null) {
                 var prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + message;
-                return new ArrayList<>(List.of("codex", "exec", "--json", "-s", sandbox, "-C", review.project(),
-                        "--ignore-user-config", "--skip-git-repo-check", "-o", last, "-m", review.model(), "-c", effort, prompt));
+                var cmd = new ArrayList<>(List.of("codex", "exec", "--json", "-s", sandbox, "-C", review.project(),
+                        "--ignore-user-config", "--skip-git-repo-check", "-o", last, "-m", review.model(), "-c", effort));
+                cmd.addAll(schema);
+                cmd.add(prompt);
+                return cmd;
             }
             // resume has no -s and no -C: the sandbox is a config override, and the process directory is the project
-            return new ArrayList<>(List.of("codex", "exec", "resume", review.session(), "--json",
+            var cmd = new ArrayList<>(List.of("codex", "exec", "resume", review.session(), "--json",
                     "-c", "sandbox_mode=\"" + sandbox + "\"", "--ignore-user-config", "--skip-git-repo-check", "-o", last,
-                    "-m", review.model(), "-c", effort, message));
+                    "-m", review.model(), "-c", effort));
+            cmd.addAll(schema);
+            cmd.add(message);
+            return cmd;
         }
 
         public void env(Map<String, String> env, boolean ide) {
@@ -638,6 +698,9 @@ public final class Xr {
                     "--setting-sources", "project", "--model", review.model(), "--effort", thinking,
                     "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
                     "--tools", String.join(",", tools)));
+            if (review.kind().equals("plan")) {
+                cmd.addAll(List.of("--json-schema", Files.readString(template("plan-verdict.schema.json"))));
+            }
             if (ide) {
                 cmd.addAll(List.of("--mcp-config", facadeConfig(Path.of(review.project())).orElseThrow().toString()));
                 IDE_READ_ONLY.forEach(t -> allow.add("mcp__idea-facade4j__" + t));
@@ -667,6 +730,7 @@ public final class Xr {
             if (!Files.exists(log)) return new TurnResult(Optional.empty(), "", List.of());
             String session = null;
             String result = null;
+            Json structured = null;
             var text = "";
             var tools = new ArrayList<String>();
             for (var line : Files.readAllLines(log)) {
@@ -688,11 +752,15 @@ public final class Xr {
                             }
                         }
                     }
-                    case "result" -> result = ev.str("result");
+                    case "result" -> {
+                        result = ev.str("result");
+                        if (ev.get("structured_output") instanceof Json.Obj so) structured = so;
+                    }
                     default -> { }
                 }
             }
-            return new TurnResult(Optional.ofNullable(session), result != null && !result.isBlank() ? result : text, List.copyOf(tools));
+            return new TurnResult(Optional.ofNullable(session), result != null && !result.isBlank() ? result : text, List.copyOf(tools),
+                    Optional.ofNullable(structured));
         }
 
         /// `Bash: <command>`, or the tool name; an IDE facade call is labelled as omp labels it (mcp__idea_facade4j_<tool>).
@@ -762,6 +830,7 @@ public final class Xr {
         var template = switch (kind) {
             case "impl" -> template("nudge-impl.md");
             case "chore" -> template("nudge-chore.md");
+            case "plan" -> template("nudge-plan.md");
             default -> template("nudge.md");
         };
         // A template marks where the IDE part goes with {{IDE}}; without IDE tools the marker is dropped.
@@ -1159,7 +1228,12 @@ public final class Xr {
 
     /// A review or an implementation session (`kind`): one harness session, many turns.
     record Review(String id, String kind, String harnessName, String model, String thinking, String project, String addDirs, Ide ide,
-                  String title, String runDir, String session, List<Turn> turns) {
+                  String title, String runDir, String session, List<Turn> turns, PlanSpec plan) {
+        Review(String id, String kind, String harnessName, String model, String thinking, String project, String addDirs, Ide ide,
+               String title, String runDir, String session, List<Turn> turns) {
+            this(id, kind, harnessName, model, thinking, project, addDirs, ide, title, runDir, session, turns, null);
+        }
+
         boolean running() {
             return !turns.isEmpty() && turns.getLast().state().equals("running");
         }
@@ -1178,15 +1252,15 @@ public final class Xr {
         }
 
         Review withAddDirs(String dirs) {
-            return new Review(id, kind, harnessName, model, thinking, project, dirs, ide, title, runDir, session, turns);
+            return new Review(id, kind, harnessName, model, thinking, project, dirs, ide, title, runDir, session, turns, plan);
         }
 
         Review withIde(Ide mode) {
-            return new Review(id, kind, harnessName, model, thinking, project, addDirs, mode, title, runDir, session, turns);
+            return new Review(id, kind, harnessName, model, thinking, project, addDirs, mode, title, runDir, session, turns, plan);
         }
 
         Review withSession(String s) {
-            return new Review(id, kind, harnessName, model, thinking, project, addDirs, ide, title, runDir, s, turns);
+            return new Review(id, kind, harnessName, model, thinking, project, addDirs, ide, title, runDir, s, turns, plan);
         }
     }
 
@@ -1214,7 +1288,7 @@ public final class Xr {
                             r = new Review(id, kind, harness, ev.str("model"), ev.str("thinking"),
                                     ev.str("project"), Optional.ofNullable(ev.str("addDirs")).orElse(""),
                                     Optional.ofNullable(ev.str("ide")).map(Ide::parse).orElse(Ide.AUTO),
-                                    ev.str("title"), ev.str("runDir"), null, new ArrayList<>());
+                                    ev.str("title"), ev.str("runDir"), null, new ArrayList<>(), planSpecOf(ev));
                             out.put(id, r);
                         }
                         if (ev.str("addDirs") != null && !ev.str("addDirs").equals(r.addDirs())) {
@@ -1507,6 +1581,335 @@ public final class Xr {
         }
     }
 
+    // ---------------------------------------------------------------- plan reviews
+
+    /// `xr plan` options: the plan file the reviewer reads (absolute), whether a REVISE starts another round, and the round limit.
+    record PlanSpec(String path, boolean loop, int maxRounds) {
+        static PlanSpec parse(Flags f) {
+            var plan = Path.of(f.required("plan", "absolute path of the plan file to review")).toAbsolutePath().normalize();
+            if (!Files.isRegularFile(plan)) throw new UserError("--plan must be an existing file: " + plan);
+            var rounds = f.get("max-rounds").map(PlanSpec::rounds).orElse(5);
+            return new PlanSpec(plan.toString(), f.get("no-loop").isEmpty(), rounds);
+        }
+
+        static int rounds(String value) {
+            int n;
+            try {
+                n = Integer.parseInt(value);
+            } catch (NumberFormatException e) {
+                throw new UserError("--max-rounds must be an integer: " + value);
+            }
+            if (n < 1) throw new UserError("--max-rounds must be at least 1: " + value);
+            return n;
+        }
+    }
+
+    /// The verdict a plan reviewer ends its answer with (nudge-plan.md, plan-verdict.schema.json). Text that does not parse into one of these is malformed and is never read as AGREE.
+    sealed interface PlanVerdict permits Agree, Revise, Blocked {
+        String summary();
+
+        /// The whole text when it is one JSON object, else the last fenced json block of it.
+        static PlanVerdict parse(String text) {
+            var obj = object(text);
+            var verdict = field(obj, "verdict");
+            var summary = field(obj, "summary");
+            var findings = findings(obj);
+            return switch (verdict) {
+                case "AGREE" -> {
+                    if (!findings.isEmpty()) throw malformed("AGREE with " + findings.size() + " finding(s)");
+                    yield new Agree(summary);
+                }
+                case "REVISE" -> {
+                    if (findings.isEmpty()) throw malformed("REVISE with no findings");
+                    yield new Revise(summary, findings);
+                }
+                case "BLOCKED" -> {
+                    if (findings.isEmpty()) throw malformed("BLOCKED with no findings");
+                    yield new Blocked(summary, findings);
+                }
+                default -> throw malformed("unknown verdict '" + verdict + "'");
+            };
+        }
+
+        static String label(PlanVerdict v) {
+            return switch (v) {
+                case Agree a -> "AGREE";
+                case Revise r -> "REVISE";
+                case Blocked b -> "BLOCKED";
+            };
+        }
+
+        /// The exit code of a verdict: 0 AGREE, 3 REVISE, 4 BLOCKED (malformed is 5 and round limit is 6, see planRound).
+        static int exitCode(PlanVerdict v) {
+            return switch (v) {
+                case Agree a -> 0;
+                case Revise r -> 3;
+                case Blocked b -> 4;
+            };
+        }
+
+        static List<Finding> findingsOf(PlanVerdict v) {
+            return switch (v) {
+                case Agree a -> List.of();
+                case Revise r -> r.findings();
+                case Blocked b -> b.findings();
+            };
+        }
+
+        private static MalformedVerdict malformed(String why) {
+            return new MalformedVerdict(why);
+        }
+
+        private static Json.Obj object(String text) {
+            try {
+                if (Json.parse(text.strip()) instanceof Json.Obj whole) return whole;
+            } catch (RuntimeException notOneValue) {
+                // not a single JSON value: the fenced block below is the answer
+            }
+            var block = lastJsonFence(text);
+            if (block == null) throw malformed("no JSON object in the answer, whole or in a fenced json block");
+            Json parsed;
+            try {
+                parsed = Json.parse(block);
+            } catch (RuntimeException e) {
+                throw malformed("the fenced json does not parse: " + e.getMessage());
+            }
+            if (parsed instanceof Json.Obj o) return o;
+            throw malformed("the fenced json is not an object");
+        }
+
+        private static String lastJsonFence(String text) {
+            String last = null;
+            StringBuilder open = null;
+            for (var line : text.lines().toList()) {
+                var t = line.strip();
+                if (open == null) {
+                    if (t.equals("```json")) open = new StringBuilder();
+                } else if (t.equals("```")) {
+                    last = open.toString();
+                    open = null;
+                } else {
+                    open.append(line).append('\n');
+                }
+            }
+            return last;
+        }
+
+        private static String field(Json.Obj obj, String key) {
+            if (obj.str(key) == null) throw malformed("missing or non-string field '" + key + "'");
+            return obj.str(key);
+        }
+
+        private static List<Finding> findings(Json.Obj obj) {
+            if (!(obj.get("findings") instanceof Json.Arr arr)) throw malformed("field 'findings' is missing or not an array");
+            var out = new ArrayList<Finding>();
+            var ids = new java.util.HashSet<String>();
+            for (var item : arr.items()) {
+                if (!(item instanceof Json.Obj f)) throw malformed("a finding is not an object");
+                var finding = new Finding(field(f, "id"), field(f, "severity"), field(f, "claim"), field(f, "evidence"),
+                        field(f, "required_change"));
+                if (finding.id().isBlank()) throw malformed("a finding has an empty id");
+                if (!List.of("blocking", "major", "minor").contains(finding.severity())) {
+                    throw malformed("finding " + finding.id() + " has unknown severity '" + finding.severity() + "'");
+                }
+                if (!ids.add(finding.id())) throw malformed("duplicate finding id " + finding.id());
+                out.add(finding);
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    record Agree(String summary) implements PlanVerdict {}
+
+    /// `findings` is never empty.
+    record Revise(String summary, List<Finding> findings) implements PlanVerdict {}
+
+    /// `findings` is never empty.
+    record Blocked(String summary, List<Finding> findings) implements PlanVerdict {}
+
+    record Finding(String id, String severity, String claim, String evidence, String requiredChange) {}
+
+    /// One line of a `## Dispositions` section: `<id>: <accepted|rejected|superseded> - <reason>`.
+    record Disposition(String id, String resolution, String reason) {}
+
+    static final class MalformedVerdict extends RuntimeException {
+        MalformedVerdict(String why) {
+            super(why);
+        }
+    }
+
+    /// The disposition line shape: id, resolution, and an optional " - reason" tail (checked by [#dispositions]).
+    static final java.util.regex.Pattern DISPOSITION = java.util.regex.Pattern.compile("([^:\\s]+):\\s*(\\S+)(?:\\s+-\\s*(.*))?");
+
+    /// The `## Dispositions` lines of an `ask` message, checked against the open finding ids before any turn starts.
+    static List<Disposition> dispositions(String message, List<String> open) {
+        var lines = new ArrayList<String>();
+        var section = "";
+        var found = false;
+        for (var line : message.lines().toList()) {
+            if (line.startsWith("#")) {
+                section = line.replaceFirst("^#+\\s*", "").strip().toLowerCase();
+                found |= section.equals("dispositions");
+            } else if (section.equals("dispositions") && !line.isBlank()) {
+                lines.add(line.strip());
+            }
+        }
+        if (!found) {
+            if (open.isEmpty()) return List.of();
+            throw new UserError("the message needs a \"## Dispositions\" section with one line per open finding: " + String.join(", ", open));
+        }
+        var out = new ArrayList<Disposition>();
+        var seen = new java.util.HashSet<String>();
+        for (var line : lines) {
+            var m = DISPOSITION.matcher(line.startsWith("- ") ? line.substring(2).strip() : line);
+            if (!m.matches()) {
+                throw new UserError("a disposition line reads `<id>: accepted|rejected|superseded - <reason>`; got: " + line);
+            }
+            var id = m.group(1);
+            var resolution = m.group(2);
+            var reason = m.group(3) == null ? "" : m.group(3).strip();
+            if (!List.of("accepted", "rejected", "superseded").contains(resolution)) {
+                throw new UserError("unknown resolution '" + resolution + "' for " + id + "; valid: accepted, rejected, superseded");
+            }
+            if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + resolution + " -'");
+            if (!open.contains(id)) {
+                throw new UserError(id + " is not an open finding (open: " + (open.isEmpty() ? "none" : String.join(", ", open)) + ")");
+            }
+            if (!seen.add(id)) throw new UserError(id + " has more than one disposition line");
+            out.add(new Disposition(id, resolution, reason));
+        }
+        for (var id : open) {
+            if (!seen.contains(id)) throw new UserError("no disposition for open finding " + id);
+        }
+        return List.copyOf(out);
+    }
+
+    /// The dispositions of an `ask` on a plan review, checked against the last valid verdict's findings. An accepted finding with an unchanged plan only warns.
+    static List<Disposition> planDispositions(Review review, String message) throws IOException {
+        var last = lastValidVerdict(review.id());
+        var found = dispositions(message, openIds(last));
+        var sha = Chore.sha256(Files.readAllBytes(Path.of(review.plan().path())));
+        if (last.isPresent() && sha.equals(last.get().str("planSha256"))
+                && found.stream().anyMatch(d -> d.resolution().equals("accepted"))) {
+            System.err.println("xr: warning: a finding is accepted but " + review.plan().path() + " is unchanged since round "
+                    + (int) last.get().num("turn") + "; check that the plan was revised");
+        }
+        return found;
+    }
+
+    /// The verdict events of one review, as the raw JSON lines of reviews.jsonl, in order.
+    static List<String> verdictLines(String id) throws IOException {
+        var out = new ArrayList<String>();
+        if (!Files.exists(REVIEWS)) return out;
+        for (var line : Files.readAllLines(REVIEWS)) {
+            if (line.isBlank() || !(Json.parse(line) instanceof Json.Obj ev)) continue;
+            if ("verdict".equals(ev.str("ev")) && id.equals(ev.str("id"))) out.add(line);
+        }
+        return out;
+    }
+
+    /// The last verdict event that is not malformed: the round whose findings are open.
+    static Optional<Json.Obj> lastValidVerdict(String id) throws IOException {
+        Optional<Json.Obj> last = Optional.empty();
+        for (var line : verdictLines(id)) {
+            var ev = (Json.Obj) Json.parse(line);
+            if (!"MALFORMED".equals(ev.str("verdict"))) last = Optional.of(ev);
+        }
+        return last;
+    }
+
+    /// The ids of the findings in a verdict event; none when there is no valid verdict yet.
+    static List<String> openIds(Optional<Json.Obj> verdict) {
+        if (verdict.isEmpty() || !(verdict.get().get("findings") instanceof Json.Arr arr)) return List.of();
+        return arr.items().stream().map(i -> ((Json.Obj) i).str("id")).toList();
+    }
+
+    /// The plan options of a plan review, read back from its turn-1 start event; null for every other review.
+    static PlanSpec planSpecOf(Json.Obj ev) {
+        if (ev.str("plan") == null) return null;
+        var loop = ev.get("loop") instanceof Json.Bool b ? b.value() : true;
+        return new PlanSpec(ev.str("plan"), loop, (int) ev.num("maxRounds"));
+    }
+
+    static LinkedHashMap<String, Object> findingJson(Finding f) {
+        var m = new LinkedHashMap<String, Object>();
+        m.put("id", f.id());
+        m.put("severity", f.severity());
+        m.put("claim", f.claim());
+        m.put("evidence", f.evidence());
+        m.put("required_change", f.requiredChange());
+        return m;
+    }
+
+    static Map<String, Object> dispositionsEvent(String id, int turn, List<Disposition> items) {
+        var ev = new LinkedHashMap<String, Object>();
+        ev.put("ev", "dispositions");
+        ev.put("id", id);
+        ev.put("turn", turn);
+        ev.put("items", items.stream().map(d -> {
+            var m = new LinkedHashMap<String, Object>();
+            m.put("id", d.id());
+            m.put("resolution", d.resolution());
+            m.put("reason", d.reason());
+            return m;
+        }).toList());
+        return ev;
+    }
+
+    /// After a plan turn: the verdict event (malformed ones included), the loop lines, and the exit code. 1 when the harness failed, 5 malformed, 6 a REVISE at the round limit.
+    static int planRound(Review review, int n, int exit, TurnResult events, String planSha) throws IOException {
+        if (exit != 0) return 1;
+        var plan = review.plan();
+        var ev = new LinkedHashMap<String, Object>();
+        ev.put("ev", "verdict");
+        ev.put("id", review.id());
+        ev.put("turn", n);
+        PlanVerdict verdict;
+        try {
+            verdict = PlanVerdict.parse(events.structured().map(Json::render).orElse(events.finalText()));
+        } catch (MalformedVerdict e) {
+            ev.put("verdict", "MALFORMED");
+            ev.put("error", e.getMessage());
+            ev.put("planSha256", planSha);
+            Reviews.append(ev);
+            System.out.println("verdict: MALFORMED (" + e.getMessage() + ")");
+            return 5;
+        }
+        ev.put("verdict", PlanVerdict.label(verdict));
+        ev.put("summary", verdict.summary());
+        ev.put("findings", PlanVerdict.findingsOf(verdict).stream().map(Xr::findingJson).toList());
+        ev.put("planSha256", planSha);
+        Reviews.append(ev);
+        System.out.println("verdict: " + PlanVerdict.label(verdict));
+        if (!(verdict instanceof Revise) || !plan.loop()) return PlanVerdict.exitCode(verdict);
+        var open = PlanVerdict.findingsOf(verdict).stream().map(Finding::id).toList();
+        System.out.println("round " + n + "/" + plan.maxRounds() + "  open: " + String.join(",", open));
+        if (n >= plan.maxRounds()) {
+            System.out.println("round limit reached; the open findings go to the user");
+            return 6;
+        }
+        System.out.println("next: xr ask " + review.id() + " @<dispositions file>");
+        return 3;
+    }
+
+    /// `xr verdict-check <file>`: the verdict of a saved final answer, read the way `xr plan` reads one. Exit 0, 3, 4 or 5.
+    static int verdictCheck(Flags f) throws IOException {
+        if (f.positional().size() != 1) throw new UserError("verdict-check takes one file");
+        var path = Path.of(f.positional().getFirst());
+        if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
+        try {
+            var verdict = PlanVerdict.parse(Files.readString(path));
+            System.out.println(PlanVerdict.label(verdict) + "  " + verdict.summary());
+            for (var finding : PlanVerdict.findingsOf(verdict)) {
+                System.out.println("  " + finding.id() + " " + finding.severity() + ": " + finding.claim());
+            }
+            return PlanVerdict.exitCode(verdict);
+        } catch (MalformedVerdict e) {
+            System.out.println("MALFORMED  " + e.getMessage());
+            return 5;
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     static final class UserError extends RuntimeException {
@@ -1516,6 +1919,9 @@ public final class Xr {
     }
 
     record Flags(Map<String, String> named, List<String> positional) {
+        /// Flags that take no value: their presence is the value "true".
+        static final List<String> SWITCHES = List.of("no-loop", "json");
+
         static Flags parse(List<String> args) {
             var named = new LinkedHashMap<String, String>();
             var pos = new ArrayList<String>();
@@ -1525,6 +1931,8 @@ public final class Xr {
                     var eq = a.indexOf('=');
                     if (eq > 0) {
                         named.put(a.substring(2, eq), a.substring(eq + 1));
+                    } else if (SWITCHES.contains(a.substring(2))) {
+                        named.put(a.substring(2), "true");
                     } else if (i + 1 < args.size()) {
                         named.put(a.substring(2), args.get(++i));
                     } else {
@@ -1611,6 +2019,20 @@ public final class Xr {
                         .collect(Collectors.joining(",", "{", "}"));
                 case List<?> l -> l.stream().map(Json::write).collect(Collectors.joining(",", "[", "]"));
                 default -> quote(v.toString());
+            };
+        }
+
+        /// Compact JSON text of a parsed value, for a value that arrives as an object rather than as text.
+        static String render(Json v) {
+            return switch (v) {
+                case Obj o -> o.fields().entrySet().stream()
+                        .map(e -> quote(e.getKey()) + ":" + render(e.getValue()))
+                        .collect(Collectors.joining(",", "{", "}"));
+                case Arr a -> a.items().stream().map(Json::render).collect(Collectors.joining(",", "[", "]"));
+                case Str s -> quote(s.value());
+                case Num n -> String.valueOf(n.value());
+                case Bool b -> String.valueOf(b.value());
+                case Null nil -> "null";
             };
         }
 

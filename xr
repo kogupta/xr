@@ -1,4 +1,16 @@
 #!/bin/sh
+# Runs xr from classes compiled once per source version: about 80 ms a call, where `java Xr.java` compiles on every call (about 2.3 s).
 XR_HOME="$(dirname "$(readlink -f "$0")")"
 export XR_HOME
-exec java "$XR_HOME/Xr.java" "$@"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/xr"
+hash=$({ ls "$XR_HOME"/*.java; cat "$XR_HOME"/*.java; } | sha256sum | cut -c1-16)
+classes="$cache/$hash"
+if [ ! -f "$classes/xr/Xr.class" ]; then
+    mkdir -p "$cache"
+    tmp=$(mktemp -d "$classes.XXXXXX")
+    javac -d "$tmp" "$XR_HOME"/*.java || { rm -rf "$tmp"; exit 1; }
+    # A concurrent xr call may have compiled the same version first; then this copy is dropped.
+    mv -T "$tmp" "$classes" 2>/dev/null || rm -rf "$tmp"
+    find "$cache" -mindepth 1 -maxdepth 1 -type d ! -name "$hash" -mmin +1440 -exec rm -rf {} +
+fi
+exec java -cp "$classes" xr.Xr "$@"

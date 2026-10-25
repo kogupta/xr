@@ -72,8 +72,7 @@ record Claude() implements Harness {
     public void env(Map<String, String> env, boolean ide) {
         env.keySet().removeIf(k -> k.equals("CLAUDECODE") || k.startsWith("CLAUDE_CODE_")); // the caller's session is not this one
         if (ide) {
-            env.put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
-            env.put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
+            IntelliJ.facadeEnv(env);
         }
     }
 
@@ -88,7 +87,7 @@ record Claude() implements Harness {
         var tools = new ArrayList<String>();
         for (var line : Files.readAllLines(log)) {
             if (line.isBlank() || !line.startsWith("{")) continue;
-            if (!(Json.parse(line) instanceof Json.Obj ev)) continue;
+            if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue; // a line still being written
             if (ev.str("session_id") != null) session = ev.str("session_id");
             switch (Optional.ofNullable(ev.str("type")).orElse("")) {
                 case "assistant" -> {

@@ -30,12 +30,10 @@ record Omp() implements Harness {
         for (var d : review.addDirs().isEmpty() ? new String[0] : review.addDirs().split(",")) {
             cmd.addAll(List.of("--add-dir", d));
         }
-        // Each run keeps its omp session in its own directory: in print mode omp otherwise continues the newest session for the working directory, so a new review or impl run landed inside the previous run's conversation (seen 2026-10-01). Runs created before this change have no such directory and keep resuming from omp's default one.
+        // Each run keeps its omp session in its own directory: in print mode omp otherwise continues the newest session for the working directory, so a new review or impl run landed inside the previous run's conversation (seen 2026-10-01).
         var sessions = runDir.resolve("sessions");
-        if (n == 1 || Files.isDirectory(sessions)) {
-            Files.createDirectories(sessions);
-            cmd.addAll(List.of("--session-dir", sessions.toString()));
-        }
+        Files.createDirectories(sessions);
+        cmd.addAll(List.of("--session-dir", sessions.toString()));
         if (review.session() != null) {
             cmd.addAll(List.of("--resume", review.session()));
         }
@@ -45,8 +43,7 @@ record Omp() implements Harness {
 
     public void env(Map<String, String> env, boolean ide) {
         if (ide) {
-            env.put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
-            env.put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
+            IntelliJ.facadeEnv(env);
         }
     }
 }

@@ -10,7 +10,24 @@ record Flags(Map<String, String> named, List<String> positional) {
     /// Flags that take no value: their presence is the value "true".
     static final List<String> SWITCHES = List.of("no-loop", "json");
 
-    static Flags parse(List<String> args) {
+    /// `allowed` are the flags this command takes; any other `--flag` is an error, so a typo never passes as an unused flag.
+    static Flags parse(List<String> args, String... allowed) {
+        return parse(args, List.of(), allowed);
+    }
+
+    static Flags parse(List<String> args, List<String> common, String... more) {
+        var allowed = new ArrayList<>(common);
+        allowed.addAll(List.of(more));
+        var flags = read(args);
+        for (var name : flags.named().keySet()) {
+            if (!allowed.contains(name)) {
+                throw new UserError("unknown flag --" + name + (allowed.isEmpty() ? "; this command takes none" : "; valid: --" + String.join(", --", allowed)));
+            }
+        }
+        return flags;
+    }
+
+    private static Flags read(List<String> args) {
         var named = new LinkedHashMap<String, String>();
         var pos = new ArrayList<String>();
         for (int i = 0; i < args.size(); i++) {

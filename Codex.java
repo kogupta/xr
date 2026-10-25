@@ -77,7 +77,7 @@ record Codex() implements Harness {
         var tools = new ArrayList<String>();
         for (var line : Files.readAllLines(log)) {
             if (line.isBlank() || !line.startsWith("{")) continue;
-            if (!(Json.parse(line) instanceof Json.Obj ev)) continue;
+            if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue; // a line still being written
             switch (Optional.ofNullable(ev.str("type")).orElse("")) {
                 case "thread.started" -> session = ev.str("thread_id");
                 case "item.completed" -> {

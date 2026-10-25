@@ -8,15 +8,16 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-record EventLog(Optional<String> sessionId, List<String> toolCalls, String finalText) {
-    static EventLog read(Path log) throws IOException {
-        if (!Files.exists(log)) return new EventLog(Optional.empty(), List.of(), "");
+/// Reads an omp or agy turn log (codex and claude parse their own, see Harness#parse).
+final class EventLog {
+    static TurnResult read(Path log) throws IOException {
+        if (!Files.exists(log)) return new TurnResult(Optional.empty(), "", List.of());
         String session = null;
         var tools = new ArrayList<String>();
         var text = "";
         for (var line : Files.readAllLines(log)) {
             if (line.isBlank() || !line.startsWith("{")) continue;
-            if (!(Json.parse(line) instanceof Json.Obj ev)) continue;
+            if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue; // a line still being written
             // agy stream-json: init carries the conversation id, a tool step is reported ACTIVE then DONE (count the DONE), and result carries the whole final response.
             switch (Optional.ofNullable(ev.str("event")).orElse("")) {
                 case "init" -> session = ev.str("conversation_id");
@@ -43,7 +44,7 @@ record EventLog(Optional<String> sessionId, List<String> toolCalls, String final
                 default -> { }
             }
         }
-        return new EventLog(Optional.ofNullable(session), List.copyOf(tools), text);
+        return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools));
     }
 
     /// omp invokes MCP tools as read (schema) / write (call) on xd://mcp__<server>_<tool>; label those by tool and op.

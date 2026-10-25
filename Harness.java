@@ -21,8 +21,7 @@ sealed interface Harness permits Omp, Agy, Codex, Claude {
 
     /// the session id, final text and tool calls of turn N, read from turn-N.jsonl
     default TurnResult parse(Path runDir, int n) throws IOException {
-        var events = EventLog.read(runDir.resolve("turn-" + n + ".jsonl"));
-        return new TurnResult(events.sessionId(), events.finalText(), events.toolCalls());
+        return EventLog.read(runDir.resolve("turn-" + n + ".jsonl"));
     }
 
     /// the models this harness runs, with the thinking levels each accepts

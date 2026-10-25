@@ -1,2 +1,0 @@
-{"ev":"start","id":"20260901-120000","turn":1,"ts":"2026-09-01T12:00:00Z","pid":4242,"log":"@LEGACY@/runs/20260901-120000/turn-1.jsonl","thinking":"high","addDirs":"","model":"openai-codex/gpt-5.5","project":"/home/kogupta/depot/personal/local-ai-tools","title":"Fixture review for the migration check","runDir":"@LEGACY@/runs/20260901-120000","kind":"review"}
-{"ev":"end","id":"20260901-120000","turn":1,"ts":"2026-09-01T12:04:00Z","exit":0,"session":"fixture-session-0001"}

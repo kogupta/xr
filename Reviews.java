@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -18,20 +19,32 @@ final class Reviews {
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
 
+    /// Every event in reviews.jsonl, in order. A line that is not a JSON object is an error that names the line, since every command reads this file.
+    static List<Json.Obj> events() throws IOException {
+        var out = new ArrayList<Json.Obj>();
+        if (!Files.exists(REVIEWS)) return out;
+        var lines = Files.readAllLines(REVIEWS);
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).isBlank()) continue;
+            if (!(Json.tryParse(lines.get(i)).orElse(null) instanceof Json.Obj ev)) {
+                throw new UserError(REVIEWS + ":" + (i + 1) + " is not a JSON object; fix or remove that line");
+            }
+            out.add(ev);
+        }
+        return out;
+    }
+
     static Map<String, Review> all() throws IOException {
         var out = new LinkedHashMap<String, Review>();
-        if (!Files.exists(REVIEWS)) return out;
-        for (var line : Files.readAllLines(REVIEWS)) {
-            if (line.isBlank() || !(Json.parse(line) instanceof Json.Obj ev)) continue;
+        for (var ev : events()) {
             var id = ev.str("id");
             var n = (int) ev.num("turn");
-            switch (ev.str("ev")) {
+            switch (Optional.ofNullable(ev.str("ev")).orElse("")) {
                 case "start" -> {
                     var r = out.get(id);
                     if (r == null) {
-                        // Runs logged before `kind` existed are reviews; before `harness`, chores ran in agy and the rest in omp.
-                        var kind = Optional.ofNullable(ev.str("kind")).orElse("review");
-                        var harness = Optional.ofNullable(ev.str("harness")).orElse(kind.equals("chore") ? "agy" : "omp");
+                        var kind = ev.str("kind");
+                        var harness = ev.str("harness");
                         r = new Review(id, kind, harness, ev.str("model"), ev.str("thinking"),
                                 ev.str("project"), Optional.ofNullable(ev.str("addDirs")).orElse(""),
                                 Optional.ofNullable(ev.str("ide")).map(Ide::parse).orElse(Ide.AUTO),
@@ -47,14 +60,14 @@ final class Reviews {
                         r = r.withIde(mode.get());
                         out.put(id, r);
                     }
-                    r.turns().add(new Turn(n, ev.str("ts"), null, null, (long) ev.num("pid"), ev.str("log"),
+                    r.turns().add(new Turn(n, ev.str("ts"), null, null, (long) ev.num("pid"), ev.str("pidStart"), ev.str("log"),
                             Optional.ofNullable(ev.str("thinking")).orElse(r.thinking())));
                 }
                 case "end" -> {
                     var r = out.get(id);
                     if (r == null) continue;
                     r.turns().replaceAll(t -> t.n() == n
-                            ? new Turn(n, t.started(), ev.str("ts"), (int) ev.num("exit"), t.pid(), t.log(), t.thinking()) : t);
+                            ? new Turn(n, t.started(), ev.str("ts"), (int) ev.num("exit"), t.pid(), t.pidStart(), t.log(), t.thinking()) : t);
                     if (ev.str("session") != null && r.session() == null) {
                         out.put(id, r.withSession(ev.str("session")));
                     }

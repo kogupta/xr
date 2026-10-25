@@ -17,7 +17,25 @@ import java.util.Optional;
 final class IntelliJ {
     static final String INDEX_URL = System.getenv().getOrDefault("XR_INDEX_URL", "http://127.0.0.1:29170/index-mcp/streamable-http");
     static final String NATIVE_URL = System.getenv().getOrDefault("XR_NATIVE_URL", "http://127.0.0.1:64342/stream");
-    static final Path FACADE = HOME.resolve("depot/personal/local-ai-tools/servers/IdeaFacade4J/bin/idea-facade4j");
+    /// The IdeaFacade4J launcher: XR_FACADE, else the one in this repo (XR_HOME is tools/xr).
+    static Path facade() {
+        var env = System.getenv("XR_FACADE");
+        if (env != null && !env.isEmpty()) return Path.of(env);
+        return template("../../servers/IdeaFacade4J/bin/idea-facade4j").normalize();
+    }
+
+    /// The env a facade process needs to reach IntelliJ.
+    static void facadeEnv(Map<String, String> env) {
+        env.put("IDEA_FACADE_INDEX_URL", INDEX_URL);
+        env.put("IDEA_FACADE_NATIVE_URL", NATIVE_URL);
+    }
+
+    /// The MCP stdio handshake: initialize, then the initialized notification.
+    static void handshake(java.io.Writer out, String client) throws IOException {
+        out.write(Json.write(Map.of("jsonrpc", "2.0", "id", 1, "method", "initialize", "params", Map.of("protocolVersion", "2025-06-18",
+                "capabilities", Map.of(), "clientInfo", Map.of("name", client, "version", "1")))) + "\n");
+        out.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
+    }
     static final Duration INDEX_WAIT = Duration.ofMinutes(3);
 
     static void preflight(Path project) throws IOException, InterruptedException {
@@ -64,23 +82,25 @@ final class IntelliJ {
 
     /// Starts the facade exactly as omp will, and completes an MCP handshake + tools/list.
     static void probeFacade(Path project) throws IOException, InterruptedException {
-        if (!Files.isExecutable(FACADE)) {
-            throw new UserError("IdeaFacade4J launcher missing: " + FACADE + " (build it with ./mvnw package)");
+        var launcher = facade();
+        if (!Files.isExecutable(launcher)) {
+            throw new UserError("IdeaFacade4J launcher missing: " + launcher + " (build it with ./mvnw package)");
         }
         var err = Files.createTempFile("xr-facade", ".err");
-        var pb = new ProcessBuilder(FACADE.toString()).redirectError(err.toFile());
-        pb.environment().put("IDEA_FACADE_INDEX_URL", INDEX_URL);
-        pb.environment().put("IDEA_FACADE_NATIVE_URL", NATIVE_URL);
+        var pb = new ProcessBuilder(launcher.toString()).redirectError(err.toFile());
+        facadeEnv(pb.environment());
         var proc = pb.start();
-        try (var in = proc.inputReader(StandardCharsets.UTF_8); var out = proc.outputWriter(StandardCharsets.UTF_8)) {
-            out.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"xr-preflight\",\"version\":\"1\"}}}\n");
-            out.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
+        var in = proc.inputReader(StandardCharsets.UTF_8);
+        var out = proc.outputWriter(StandardCharsets.UTF_8);
+        var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            handshake(out, "xr-preflight");
             out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n");
             out.flush();
-            var reader = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor().submit(() -> {
+            var reader = executor.submit(() -> {
                 String line;
                 while ((line = in.readLine()) != null) {
-                    if (Json.parse(line) instanceof Json.Obj m && m.num("id") == 2) return m;
+                    if (Json.tryParse(line).orElse(null) instanceof Json.Obj m && m.num("id") == 2) return m;
                 }
                 return null;
             });
@@ -99,7 +119,12 @@ final class IntelliJ {
                 throw new UserError("IdeaFacade4J returned no tools");
             }
         } finally {
-            proc.destroy();
+            // Kill the facade first: that ends a readLine still blocked on its stdout, so the reader task, the executor and the streams can close.
+            proc.descendants().forEach(ProcessHandle::destroyForcibly);
+            proc.destroyForcibly();
+            executor.close();
+            in.close();
+            out.close();
             Files.deleteIfExists(err);
         }
     }

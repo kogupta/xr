@@ -1,9 +1,10 @@
 package xr;
 
+import java.io.File;
 import java.io.IOException;
+import java.lang.ProcessBuilder.Redirect;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -16,6 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /// xr: drive a single reviewer or implementation session (omp, codex or claude) from one-shot shell calls.
 ///
@@ -31,8 +34,15 @@ public final class Xr {
     /// The agy model for chores unless `--model` says otherwise (owner's choice, 2026-10-02).
     static final String DEFAULT_CHORE_MODEL = "gemini-3.8-flash-medium";
     static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
-    static final List<String> COMMANDS = List.of("models", "preflight", "facade", "start", "impl", "chore", "agy-models",
-            "ask", "status", "result", "list", "plan", "verdict-check");
+    /// Extra time after a turn's `--max-time` before xr kills it: omp and agy stop themselves at max-time, codex and claude have no such flag. XR_KILL_GRACE_S (tests) replaces it.
+    static final Duration KILL_GRACE = Optional.ofNullable(System.getenv("XR_KILL_GRACE_S")).map(s -> Duration.ofSeconds(Long.parseLong(s)))
+            .orElse(Duration.ofMinutes(2));
+    /// Exit code of a turn that xr killed at its time limit, as timeout(1) reports it.
+    static final int TIMED_OUT = 124;
+    /// Exit code of a crash inside xr (an unexpected exception), so it is never read as a failed model run (1) or a usage error (2).
+    static final int INTERNAL_ERROR = 70;
+    static final Duration EXEC_TIMEOUT = Duration.ofMinutes(2);
+    static final List<String> SESSION_FLAGS = List.of("model", "thinking", "project", "title", "add-dir", "max-time", "ide");
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
@@ -41,20 +51,25 @@ public final class Xr {
         }
         var rest = List.of(args).subList(1, args.length);
         try {
-            if (COMMANDS.contains(args[0])) migrateLegacyState();
             switch (args[0]) {
-                case "models" -> models(Flags.parse(rest));
-                case "preflight" -> preflight(Flags.parse(rest));
-                case "facade" -> System.exit(facade(Flags.parse(rest)));
-                case "start" -> System.exit(start(Flags.parse(rest), "review"));
-                case "impl" -> System.exit(start(Flags.parse(rest), "impl"));
-                case "plan" -> System.exit(start(Flags.parse(rest), "plan"));
-                case "chore" -> System.exit(chore(Flags.parse(rest)));
-                case "agy-models" -> AgyModels.load().forEach(System.out::println);
-                case "ask" -> System.exit(ask(Flags.parse(rest)));
+                case "models" -> models(Flags.parse(rest, "harness"));
+                case "preflight" -> preflight(Flags.parse(rest, "project"));
+                case "facade" -> System.exit(facade(Flags.parse(rest, "project")));
+                case "start" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), "review"));
+                case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), "impl"));
+                case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan", "no-loop", "max-rounds"), "plan"));
+                case "chore" -> System.exit(chore(Flags.parse(rest, "model", "project", "title", "max-time")));
+                case "agy-models" -> {
+                    Flags.parse(rest);
+                    AgyModels.load().forEach(System.out::println);
+                }
+                case "ask" -> System.exit(ask(Flags.parse(rest, "thinking", "add-dir", "max-time", "ide")));
                 case "status" -> status(Flags.parse(rest));
-                case "result" -> result(Flags.parse(rest));
-                case "list" -> list();
+                case "result" -> result(Flags.parse(rest, "turn", "json"));
+                case "list" -> {
+                    Flags.parse(rest);
+                    list();
+                }
                 case "verdict-check" -> System.exit(verdictCheck(Flags.parse(rest)));
                 default -> {
                     usage();
@@ -64,6 +79,10 @@ public final class Xr {
         } catch (UserError e) {
             System.err.println("xr: " + e.getMessage());
             System.exit(2);
+        } catch (Exception | StackOverflowError e) {
+            System.err.println("xr: internal error: " + e);
+            e.printStackTrace();
+            System.exit(INTERNAL_ERROR);
         }
     }
 
@@ -113,7 +132,7 @@ public final class Xr {
         if (catalog.models().isEmpty()) {
             throw new UserError("`" + name + " models` returned no models; run `" + name + " login` first");
         }
-        catalog.models().forEach(m -> System.out.println(m.id() + "  thinking: " + String.join(",", m.thinking())));
+        catalog.models().forEach(m -> IO.println(m.id() + "  thinking: " + String.join(",", m.thinking())));
     }
 
     /// `kind` is "review" (read-only by instruction, nudge.md), "impl" (may edit, never commits, nudge-impl.md) or "plan" (read-only, ends with a verdict; see [#planRound]).
@@ -123,20 +142,14 @@ public final class Xr {
         if (harness instanceof Agy) throw new UserError("start runs omp, codex or claude; a chore runs in agy (xr chore)");
         var model = asked.model();
         var thinking = f.required("thinking", "pick a level listed for the model in `xr models`");
-        var project = Path.of(f.required("project", "absolute path of the repo to work in"));
-        if (!project.isAbsolute() || !Files.isDirectory(project)) {
-            throw new UserError("--project must be an existing absolute directory: " + project);
-        }
+        var project = projectDir(f, "absolute path of the repo to work in");
         if (f.positional().size() != 1) {
             throw new UserError("start takes exactly one brief file (or - for stdin)");
         }
         var plan = kind.equals("plan") ? PlanSpec.parse(f) : null;
-        var addDirs = f.get("add-dir").map(v -> List.of(v.split(","))).orElse(List.of());
-        for (var d : addDirs) {
-            if (!Path.of(d).isAbsolute() || !Files.isDirectory(Path.of(d))) {
-                throw new UserError("--add-dir must be existing absolute directories: " + d);
-            }
-        }
+        var addDirs = f.get("add-dir").map(Xr::addDirs).orElse(List.of());
+        var maxTime = f.get("max-time").orElse(kind.equals("impl") ? DEFAULT_IMPL_MAX_TIME : DEFAULT_MAX_TIME);
+        maxTime(maxTime);
         if (harness instanceof Omp) checkOmpFlags();
         var resolved = harness.catalog().resolve(model, thinking);
         var mode = requestedIde(f, Ide.AUTO);
@@ -144,102 +157,99 @@ public final class Xr {
         var brief = readArg(f.positional().getFirst(), true);
         if (harness instanceof Claude && kind.equals("impl")) Claude.build(brief); // refuses before any model turn
 
-        var id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        var runDir = STATE.resolve("runs").resolve(id);
-        Files.createDirectories(runDir);
+        var runDir = newRunDir();
+        var id = runDir.getFileName().toString();
         Files.writeString(runDir.resolve("brief.md"), brief);
         writeRunConfig(runDir, project, kind, ide);
 
         var review = new Review(id, kind, harness.name(), resolved.id(), thinking, project.toString(), String.join(",", addDirs), mode,
                 f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>(), plan);
         var message = plan == null ? brief : "Plan file: " + plan.path() + "\n\n" + brief;
-        return runTurn(review, 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide);
+        return runTurn(review, message, thinking, maxTime, ide);
     }
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result itself after every turn (see [Chore#verify]).
     static int chore(Flags f) throws IOException, InterruptedException {
         var model = f.get("model").map(m -> ModelArg.parse(m).forHarness("agy")).orElse(DEFAULT_CHORE_MODEL);
-        var project = Path.of(f.required("project", "absolute path of the git repo to work in"));
-        if (!project.isAbsolute() || !Files.isDirectory(project)) {
-            throw new UserError("--project must be an existing absolute directory: " + project);
-        }
+        var project = projectDir(f, "absolute path of the git repo to work in");
         if (f.positional().size() != 1) {
             throw new UserError("chore takes exactly one brief file (or - for stdin)");
         }
+        var maxTime = f.get("max-time").orElse(DEFAULT_CHORE_MAX_TIME);
+        maxTime(maxTime);
         if (!AgyModels.load().contains(model)) {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
         }
         var brief = readArg(f.positional().getFirst(), true);
         Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
 
-        var id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        var runDir = STATE.resolve("runs").resolve(id);
-        Files.createDirectories(runDir);
+        var runDir = newRunDir();
+        var id = runDir.getFileName().toString();
         Files.writeString(runDir.resolve("brief.md"), brief);
         Chore.Baseline.capture(project).save(runDir);
         writeRunConfig(runDir, project, "chore", false);
 
         var review = new Review(id, "chore", "agy", model, "-", project.toString(), "", Ide.OFF,
                 f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
-        return runTurn(review, 1, brief, "-", f.get("max-time").orElse(review.defaultMaxTime()), false);
+        return runTurn(review, brief, "-", maxTime, false);
     }
 
     static void preflight(Flags f) throws IOException, InterruptedException {
         IntelliJ.preflight(Path.of(f.required("project", "absolute path of the IntelliJ project or module")));
-        System.out.println("ok");
+        IO.println("ok");
     }
 
     /// One IdeaFacade4J tool call over stdio: handshake, tools/call, print the text result. Exit 1 if the tool reports an error. `--project` fills the call's `project_path` when the json args leave it out.
-    static int facade(Flags f) throws IOException, InterruptedException {
+    static int facade(Flags f) throws IOException {
         var pos = f.positional();
         if (pos.isEmpty()) {
             throw new UserError("usage: xr facade [--project <dir>] <tool> [<json args>]   (tools: xr facade tools)");
         }
         var project = f.get("project");
-        var pb = new ProcessBuilder(IntelliJ.FACADE.toString()).redirectError(ProcessBuilder.Redirect.DISCARD);
-        pb.environment().put("IDEA_FACADE_INDEX_URL", IntelliJ.INDEX_URL);
-        pb.environment().put("IDEA_FACADE_NATIVE_URL", IntelliJ.NATIVE_URL);
-        var proc = pb.start();
-        try (var in = proc.inputReader(StandardCharsets.UTF_8); var out = proc.outputWriter(StandardCharsets.UTF_8)) {
-            out.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"xr\",\"version\":\"1\"}}}\n");
-            out.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
-            var listOnly = pos.getFirst().equals("tools");
-            if (listOnly) {
-                out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n");
-            } else {
-                var args = pos.size() > 1 ? pos.get(1) : "{}";
-                if (!(Json.parse(args) instanceof Json.Obj parsed)) throw new UserError("json args must be an object");
-                if (project.isPresent() && !parsed.fields().containsKey("project_path")) {
-                    var rest = args.strip().substring(1).strip();
-                    args = "{\"project_path\":" + Json.quote(project.get()) + (rest.equals("}") ? "}" : "," + rest);
-                }
-                out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":" + Json.quote(pos.getFirst())
-                        + ",\"arguments\":" + args + "}}\n");
+        var listOnly = pos.getFirst().equals("tools");
+        var args = new LinkedHashMap<String, Json>();
+        if (!listOnly) {
+            if (!(Json.tryParse(pos.size() > 1 ? pos.get(1) : "{}").orElse(null) instanceof Json.Obj(Map<String, Json> fields))) {
+                throw new UserError("json args must be a JSON object");
             }
+            project.ifPresent(p -> args.put("project_path", new Json.Str(p)));
+            args.putAll(fields); // project_path in the json args wins over --project
+        }
+        var pb = new ProcessBuilder(IntelliJ.facade().toString()).redirectError(Redirect.DISCARD);
+        IntelliJ.facadeEnv(pb.environment());
+        var proc = pb.start();
+        try (var in = proc.inputReader(UTF_8); var out = proc.outputWriter(UTF_8)) {
+            IntelliJ.handshake(out, "xr");
+            var request = listOnly
+                    ? Map.of("jsonrpc", "2.0", "id", 2, "method", "tools/list")
+                    : Map.of("jsonrpc", "2.0", "id", 2, "method", "tools/call", "params", Map.of("name", pos.getFirst(), "arguments", args));
+            out.write(Json.write(request) + "\n");
             out.flush();
             String line;
             while ((line = in.readLine()) != null) {
-                if (!(Json.parse(line) instanceof Json.Obj m) || m.num("id") != 2) continue;
+                if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj m) || m.num("id") != 2) continue;
                 if (m.get("error") instanceof Json.Obj e) {
-                    System.out.println("error: " + e.str("message"));
+                    IO.println("error: " + e.str("message"));
                     return 1;
                 }
                 var r = (Json.Obj) m.get("result");
                 if (listOnly) {
                     ((Json.Arr) r.get("tools")).items().forEach(t -> {
                         var to = (Json.Obj) t;
-                        var props = to.get("inputSchema") instanceof Json.Obj sch && sch.get("properties") instanceof Json.Obj pr
-                                ? String.join(",", pr.fields().keySet()) : "";
-                        System.out.println(to.str("name") + "  (" + props + ")");
+                        var props = to.get("inputSchema") instanceof Json.Obj sch && sch.get("properties") instanceof Json.Obj(
+                                Map<String, Json> fields
+                        )
+                                ? String.join(",", fields.keySet()) : "";
+                        IO.println(to.str("name") + "  (" + props + ")");
                     });
                     return 0;
                 }
-                if (r.get("content") instanceof Json.Arr parts) {
-                    parts.items().forEach(p -> System.out.println(((Json.Obj) p).str("text")));
+                if (r.get("content") instanceof Json.Arr(List<Json> items)) {
+                    items.forEach(p -> IO.println(((Json.Obj) p).str("text")));
                 }
                 return r.get("isError") instanceof Json.Bool(var b) && b ? 1 : 0;
             }
-            System.out.println("error: facade exited without a reply (run xr preflight --project " + project.orElse("<dir>") + ")");
+            IO.println("error: facade exited without a reply (run xr preflight --project " + project.orElse("<dir>") + ")");
             return 1;
         } finally {
             proc.destroy();
@@ -265,13 +275,8 @@ public final class Xr {
             message = "Plan file (read it again, the planner may have changed it): " + review.plan().path() + "\n\n" + message;
         }
         if (f.get("add-dir").isPresent()) {
-            var dirs = new java.util.LinkedHashSet<>(review.addDirs().isEmpty() ? List.<String>of() : List.of(review.addDirs().split(",")));
-            for (var d : f.get("add-dir").get().split(",")) {
-                if (!Path.of(d).isAbsolute() || !Files.isDirectory(Path.of(d))) {
-                    throw new UserError("--add-dir must be existing absolute directories: " + d);
-                }
-                dirs.add(d);
-            }
+            var dirs = new java.util.LinkedHashSet<>(review.addDirs().isEmpty() ? List.of() : List.of(review.addDirs().split(",")));
+            dirs.addAll(addDirs(f.get("add-dir").get()));
             review = review.withAddDirs(String.join(",", dirs));
         }
         var thinking = review.turns().getLast().thinking();
@@ -280,22 +285,24 @@ public final class Xr {
         }
         if (f.get("thinking").isPresent()) {
             if (review.harness() instanceof Omp) checkOmpFlags();
-            thinking = review.harness().catalog().resolve(review.model(), f.get("thinking").get()).thinking().stream()
-                    .filter(f.get("thinking").get()::equals).findFirst().orElseThrow();
+            thinking = f.get("thinking").get();
+            review.harness().catalog().resolve(review.model(), thinking);
         }
         if (f.get("ide").isPresent() && review.kind().equals("chore")) {
             throw new UserError("a chore has no --ide: it runs in agy without IDE tools");
         }
+        var maxTime = f.get("max-time").orElse(review.defaultMaxTime());
+        maxTime(maxTime);
         review = review.withIde(requestedIde(f, review.ide()));
         var ide = !review.kind().equals("chore") && ideFor(review.harness(), review.ide(), Path.of(review.project()));
-        return runTurn(review, review.turns().size() + 1, message, thinking, f.get("max-time").orElse(review.defaultMaxTime()), ide, dispositions);
+        return runTurn(review, review.turns().size() + 1, message, thinking, maxTime, ide, dispositions);
     }
 
     static void status(Flags f) throws IOException {
         var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
         var turn = review.turns().getLast();
         var log = Path.of(turn.log());
-        var events = EventLog.read(log);
+        var events = review.harness().parse(Path.of(review.runDir()), turn.n());
         var elapsed = Duration.between(Instant.parse(turn.started()),
                 turn.ended() == null ? Instant.now() : Instant.parse(turn.ended()));
         System.out.printf("%-8s %s  %s%n", review.kind(), review.id(), review.title());
@@ -304,8 +311,8 @@ public final class Xr {
         System.out.printf("session  %s%n", Optional.ofNullable(review.session()).orElse("-"));
         System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.state(), elapsed.toSeconds());
         if (review.plan() != null) {
-            var lines = verdictLines(review.id());
-            var last = lines.isEmpty() ? "none" : ((Json.Obj) Json.parse(lines.getLast())).str("verdict");
+            var verdicts = verdicts(review.id());
+            var last = verdicts.isEmpty() ? "none" : verdicts.getLast().str("verdict");
             var open = openIds(lastValidVerdict(review.id()));
             System.out.printf("round    %d/%d  last=%s  open=%s%n", turn.n(), review.plan().maxRounds(), last,
                     open.isEmpty() ? "-" : String.join(",", open));
@@ -322,16 +329,16 @@ public final class Xr {
         var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
         if (f.get("json").isPresent()) {
             if (review.plan() == null) throw new UserError("--json prints a plan verdict; review " + review.id() + " is not a plan");
-            var lines = verdictLines(review.id());
-            if (lines.isEmpty()) throw new UserError("review " + review.id() + " has no verdict yet");
-            System.out.println(lines.getLast());
+            var verdicts = verdicts(review.id());
+            if (verdicts.isEmpty()) throw new UserError("review " + review.id() + " has no verdict yet");
+            IO.println(Json.render(verdicts.getLast()));
             return;
         }
-        var n = f.get("turn").map(Integer::parseInt).orElse(review.turns().size());
+        var n = f.get("turn").map(Xr::turnNumber).orElse(review.turns().size());
         var turn = review.turns().stream().filter(t -> t.n() == n).findFirst()
                 .orElseThrow(() -> new UserError("no turn " + n + " in review " + review.id()));
-        var text = EventLog.read(Path.of(turn.log())).finalText();
-        System.out.println(text.isBlank() ? "(no assistant text; turn state=" + turn.state() + ")" : text);
+        var text = review.harness().parse(Path.of(review.runDir()), n).finalText();
+        IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.state() + ")" : text);
     }
 
     static void list() throws IOException {
@@ -366,8 +373,8 @@ public final class Xr {
         return lock;
     }
 
-    static int runTurn(Review review, int n, String message, String thinking, String maxTime, boolean ide) throws IOException, InterruptedException {
-        return runTurn(review, n, message, thinking, maxTime, ide, List.of());
+    static int runTurn(Review review, String message, String thinking, String maxTime, boolean ide) throws IOException, InterruptedException {
+        return runTurn(review, 1, message, thinking, maxTime, ide, List.of());
     }
 
     /// `dispositions` are the answers to the open findings of a plan round; they are recorded with the turn's start.
@@ -390,7 +397,7 @@ public final class Xr {
 
             var pb = new ProcessBuilder(cmd)
                     .directory(Path.of(review.project()).toFile())
-                    .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
+                    .redirectInput(Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
                     .redirectOutput(log.toFile())
                     .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
             harness.env(pb.environment(), ide);
@@ -398,15 +405,17 @@ public final class Xr {
             if ("1".equals(System.getenv("XR_DRY_RUN"))) {
                 var hold = System.getenv("XR_DRY_RUN_HOLD_MS"); // test hook: keep the launch lock while a concurrent xr call runs
                 if (hold != null) Thread.sleep(Long.parseLong(hold));
-                cmd.forEach(a -> System.out.println("argv: " + a));
-                System.out.println("cwd: " + review.project());
+                cmd.forEach(a -> IO.println("argv: " + a));
+                IO.println("cwd: " + review.project());
                 return 0;
             }
             proc = pb.start();
             var start = Map.<String, Object>of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
                     "pid", proc.pid(), "log", log.toString(), "thinking", thinking,
                     "addDirs", review.addDirs(), "ide", review.ide().key());
-            var startEv = new LinkedHashMap<String, Object>(start);
+            var startEv = new LinkedHashMap<>(start);
+            // With the pid's start time, a later process that reuses the pid is not taken for this turn (see Turn#state).
+            proc.info().startInstant().ifPresent(t -> startEv.put("pidStart", t.toString()));
             if (n == 1) {
                 startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
                         "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind(),
@@ -424,7 +433,18 @@ public final class Xr {
         }
         System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind(), review.id(), n, proc.pid(), log);
 
-        var exit = proc.waitFor();
+        var limit = maxTime(maxTime).plus(KILL_GRACE);
+        int exit;
+        if (proc.waitFor(limit.toSeconds(), java.util.concurrent.TimeUnit.SECONDS)) {
+            exit = proc.exitValue();
+        } else {
+            proc.descendants().forEach(ProcessHandle::destroyForcibly);
+            proc.destroyForcibly();
+            proc.waitFor();
+            exit = TIMED_OUT;
+            System.err.printf("xr: %s %s turn %d killed after %ds (--max-time %s plus %ds grace)%n", review.kind(), review.id(), n,
+                    limit.toSeconds(), maxTime, KILL_GRACE.toSeconds());
+        }
         var events = harness.parse(runDir, n);
         var endEv = new LinkedHashMap<String, Object>(Map.of("ev", "end", "id", review.id(), "turn", n,
                 "ts", Instant.now().toString(), "exit", exit));
@@ -434,25 +454,23 @@ public final class Xr {
         System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind(), review.id(), n, exit, events.toolCalls().size(),
                 ide ? "  nav: " + navMix(events.toolCalls()) : "");
         var text = events.finalText();
-        System.out.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
+        IO.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
         if (review.kind().equals("plan")) return planRound(review, n, exit, events, planSha);
         if (!chore) {
             return exit;
         }
         // The chore's own report is not trusted: xr checks the tree and runs the acceptance command itself.
         var verdict = Chore.verify(Path.of(review.project()), runDir, n);
-        System.out.println();
-        System.out.println(verdict.report());
+        IO.println();
+        IO.println(verdict.report());
         return exit == 0 && verdict.passed() ? 0 : 1;
     }
 
     /// Semantic (IDE symbol graph) vs text-search calls, so drift towards grep shows up after every turn.
     static String navMix(List<String> tools) {
-        // Facade tools are labelled mcp__idea_facade4j_<tool> (see toolLabel); the older idea_<tool> names are kept for old logs.
-        long semantic = tools.stream().filter(t -> t.contains("facade4j_symbol") || t.contains("facade4j_find")
-                || t.contains("idea_symbol") || t.contains("idea_find")).count();
-        long text = tools.stream().filter(t -> t.contains("facade4j_search_text") || t.contains("idea_search_text")
-                || t.equals("grep") || t.equals("glob")).count();
+        // Facade tools are labelled mcp__idea_facade4j_<tool> (see toolLabel).
+        long semantic = tools.stream().filter(t -> t.contains("facade4j_symbol") || t.contains("facade4j_find")).count();
+        long text = tools.stream().filter(t -> t.contains("facade4j_search_text") || t.equals("grep") || t.equals("glob")).count();
         return "semantic=" + semantic + " text=" + text + (text > 2 * Math.max(1, semantic) ? "  (text-heavy)" : "");
     }
 
@@ -494,11 +512,17 @@ public final class Xr {
     /// Whether this turn gets IDE tools. `require` preflights and fails if IntelliJ is not ready. `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning.
     static boolean ideOn(Ide mode, Path project) throws IOException, InterruptedException {
         if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return false;
+        if (facadeConfig(project).isEmpty()) {
+            if (mode == Ide.REQUIRE) {
+                throw new UserError("--ide require needs a .mcp.json that registers idea-facade4j in " + project
+                        + " or a parent up to the git top-level");
+            }
+            return false;
+        }
         if (mode == Ide.REQUIRE) {
             IntelliJ.preflight(project);
             return true;
         }
-        if (!facadeConfigured(project)) return false;
         try {
             IntelliJ.preflight(project);
             return true;
@@ -516,16 +540,11 @@ public final class Xr {
         return false;
     }
 
-    /// True when .mcp.json in the project, or in a parent up to and including the git top-level, registers idea-facade4j.
-    static boolean facadeConfigured(Path project) throws IOException {
-        return facadeConfig(project).isPresent();
-    }
-
-    /// The .mcp.json that [#facadeConfigured] finds, searched the same way.
+    /// The .mcp.json in the project, or in a parent up to and including the git top-level, that registers idea-facade4j.
     static Optional<Path> facadeConfig(Path project) throws IOException {
         for (var dir = project; dir != null; dir = dir.getParent()) {
             var mcp = dir.resolve(".mcp.json");
-            if (Files.isRegularFile(mcp) && Json.parse(Files.readString(mcp)) instanceof Json.Obj o
+            if (Files.isRegularFile(mcp) && Json.tryParse(Files.readString(mcp)).orElse(null) instanceof Json.Obj o
                     && o.get("mcpServers") instanceof Json.Obj servers && servers.get("idea-facade4j") != null) {
                 return Optional.of(mcp);
             }
@@ -534,7 +553,7 @@ public final class Xr {
         return Optional.empty();
     }
 
-    // ---------------------------------------------------------------- state location and migration
+    // ---------------------------------------------------------------- state location
 
     /// `$XDG_STATE_HOME`, or `~/.local/state` when it is unset or empty.
     static Path stateHome() {
@@ -551,62 +570,57 @@ public final class Xr {
         return Path.of(home).resolve(name);
     }
 
-    /// The old state dirs, first existing one wins. XR_LEGACY_STATE (tests) replaces the list.
-    static List<Path> legacyStateCandidates() {
-        var env = System.getenv("XR_LEGACY_STATE");
-        if (env != null && !env.isEmpty()) return List.of(Path.of(env));
-        return List.of(HOME.resolve("depot/personal/dotfiles/home_dir/.claude/skills/xreview/state"),
-                HOME.resolve(".claude/skills/xreview/state"));
+    /// `--project`: an existing absolute directory.
+    static Path projectDir(Flags f, String hint) {
+        var project = Path.of(f.required("project", hint));
+        if (!project.isAbsolute() || !Files.isDirectory(project)) {
+            throw new UserError("--project must be an existing absolute directory: " + project);
+        }
+        return project;
     }
 
-    /// Moves the legacy runs/ and reviews.jsonl into STATE once, then rewrites the legacy paths in reviews.jsonl. Never merges into a STATE that already has reviews.
-    static void migrateLegacyState() throws IOException {
-        if (Files.exists(STATE.resolve("migrated-from"))) return;
-        Path legacy = null;
-        for (var candidate : legacyStateCandidates()) {
-            if (Files.isDirectory(candidate) && !candidate.toRealPath().equals(realPath(STATE))) {
-                legacy = candidate;
-                break;
+    /// `--add-dir a,b`: existing absolute directories.
+    static List<String> addDirs(String value) {
+        var dirs = List.of(value.split(","));
+        for (var d : dirs) {
+            if (!Path.of(d).isAbsolute() || !Files.isDirectory(Path.of(d))) {
+                throw new UserError("--add-dir must be existing absolute directories: " + d);
             }
         }
-        if (legacy == null) return;
-        if (Files.isRegularFile(REVIEWS) && Files.size(REVIEWS) > 0) {
-            throw new UserError("both " + legacy + " and " + REVIEWS + " hold state and there is no migrated-from marker; "
-                    + "not merging. Move one of them aside and rerun.");
-        }
-        var legacyReal = legacy.toRealPath().toString();
-        Files.createDirectories(STATE);
-        for (var name : List.of("runs", "reviews.jsonl")) {
-            var src = legacy.resolve(name);
-            if (Files.exists(src)) moveTree(src, STATE.resolve(name));
-        }
-        if (Files.isRegularFile(REVIEWS)) {
-            var rewritten = Files.readString(REVIEWS).replace(legacyReal, STATE.toString()).replace(legacy.toString(), STATE.toString());
-            Files.writeString(REVIEWS, rewritten);
-        }
-        Files.writeString(STATE.resolve("migrated-from"), legacy + "\n");
-        System.err.println("xr: migrated state from " + legacy + " to " + STATE);
+        return dirs;
     }
 
-    static Path realPath(Path p) throws IOException {
-        return Files.exists(p) ? p.toRealPath() : p.toAbsolutePath().normalize();
+    /// `--max-time` as omp and agy take it: a number with s, m or h.
+    static Duration maxTime(String value) {
+        var m = java.util.regex.Pattern.compile("(\\d+)([smh])").matcher(value);
+        if (!m.matches()) throw new UserError("--max-time takes a number with s, m or h (45m, 2h): " + value);
+        var n = Long.parseLong(m.group(1));
+        return switch (m.group(2)) {
+            case "s" -> Duration.ofSeconds(n);
+            case "m" -> Duration.ofMinutes(n);
+            default -> Duration.ofHours(n);
+        };
     }
 
-    /// Files.move, or copy and delete when that fails across filesystems. A directory moves its entries one by one, so an existing target directory is merged into.
-    static void moveTree(Path src, Path dst) throws IOException {
-        if (Files.isDirectory(src)) {
-            Files.createDirectories(dst);
-            try (var entries = Files.list(src)) {
-                for (var entry : entries.toList()) moveTree(entry, dst.resolve(entry.getFileName().toString()));
-            }
-            Files.delete(src);
-            return;
-        }
+    static int turnNumber(String value) {
         try {
-            Files.move(src, dst);
-        } catch (IOException crossFilesystem) {
-            Files.copy(src, dst);
-            Files.delete(src);
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new UserError("--turn takes a turn number: " + value);
+        }
+    }
+
+    /// A new run directory named by the time. Two runs started in the same second (on different harnesses, which lock separately) get a numeric suffix, never the same directory.
+    static Path newRunDir() throws IOException {
+        var stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        var runs = STATE.resolve("runs");
+        Files.createDirectories(runs);
+        for (int i = 1; ; i++) {
+            try {
+                return Files.createDirectory(runs.resolve(i == 1 ? stamp : stamp + "-" + i));
+            } catch (java.nio.file.FileAlreadyExistsException taken) {
+                // the next suffix
+            }
         }
     }
 
@@ -669,37 +683,26 @@ public final class Xr {
         return found;
     }
 
-    /// The verdict events of one review, as the raw JSON lines of reviews.jsonl, in order.
-    static List<String> verdictLines(String id) throws IOException {
-        var out = new ArrayList<String>();
-        if (!Files.exists(REVIEWS)) return out;
-        for (var line : Files.readAllLines(REVIEWS)) {
-            if (line.isBlank() || !(Json.parse(line) instanceof Json.Obj ev)) continue;
-            if ("verdict".equals(ev.str("ev")) && id.equals(ev.str("id"))) out.add(line);
-        }
-        return out;
+    /// The verdict events of one review, in order.
+    static List<Json.Obj> verdicts(String id) throws IOException {
+        return Reviews.events().stream().filter(ev -> "verdict".equals(ev.str("ev")) && id.equals(ev.str("id"))).toList();
     }
 
     /// The last verdict event that is not malformed: the round whose findings are open.
     static Optional<Json.Obj> lastValidVerdict(String id) throws IOException {
-        Optional<Json.Obj> last = Optional.empty();
-        for (var line : verdictLines(id)) {
-            var ev = (Json.Obj) Json.parse(line);
-            if (!"MALFORMED".equals(ev.str("verdict"))) last = Optional.of(ev);
-        }
-        return last;
+        return verdicts(id).stream().filter(ev -> !"MALFORMED".equals(ev.str("verdict"))).reduce((a, b) -> b);
     }
 
     /// The ids of the findings in a verdict event; none when there is no valid verdict yet.
     static List<String> openIds(Optional<Json.Obj> verdict) {
-        if (verdict.isEmpty() || !(verdict.get().get("findings") instanceof Json.Arr arr)) return List.of();
-        return arr.items().stream().map(i -> ((Json.Obj) i).str("id")).toList();
+        if (verdict.isEmpty() || !(verdict.get().get("findings") instanceof Json.Arr(List<Json> items))) return List.of();
+        return items.stream().map(i -> ((Json.Obj) i).str("id")).toList();
     }
 
     /// The plan options of a plan review, read back from its turn-1 start event; null for every other review.
     static PlanSpec planSpecOf(Json.Obj ev) {
         if (ev.str("plan") == null) return null;
-        var loop = ev.get("loop") instanceof Json.Bool b ? b.value() : true;
+        var loop = !(ev.get("loop") instanceof Json.Bool(boolean value)) || value;
         return new PlanSpec(ev.str("plan"), loop, (int) ev.num("maxRounds"));
     }
 
@@ -744,7 +747,7 @@ public final class Xr {
             ev.put("error", e.getMessage());
             ev.put("planSha256", planSha);
             Reviews.append(ev);
-            System.out.println("verdict: MALFORMED (" + e.getMessage() + ")");
+            IO.println("verdict: MALFORMED (" + e.getMessage() + ")");
             return 5;
         }
         ev.put("verdict", PlanVerdict.label(verdict));
@@ -752,15 +755,15 @@ public final class Xr {
         ev.put("findings", PlanVerdict.findingsOf(verdict).stream().map(Xr::findingJson).toList());
         ev.put("planSha256", planSha);
         Reviews.append(ev);
-        System.out.println("verdict: " + PlanVerdict.label(verdict));
+        IO.println("verdict: " + PlanVerdict.label(verdict));
         if (!(verdict instanceof PlanVerdict.Revise) || !plan.loop()) return PlanVerdict.exitCode(verdict);
         var open = PlanVerdict.findingsOf(verdict).stream().map(Finding::id).toList();
-        System.out.println("round " + n + "/" + plan.maxRounds() + "  open: " + String.join(",", open));
+        IO.println("round " + n + "/" + plan.maxRounds() + "  open: " + String.join(",", open));
         if (n >= plan.maxRounds()) {
-            System.out.println("round limit reached; the open findings go to the user");
+            IO.println("round limit reached; the open findings go to the user");
             return 6;
         }
-        System.out.println("next: xr ask " + review.id() + " @<dispositions file>");
+        IO.println("next: xr ask " + review.id() + " @<dispositions file>");
         return 3;
     }
 
@@ -771,33 +774,51 @@ public final class Xr {
         if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
         try {
             var verdict = PlanVerdict.parse(Files.readString(path));
-            System.out.println(PlanVerdict.label(verdict) + "  " + verdict.summary());
+            IO.println(PlanVerdict.label(verdict) + "  " + verdict.summary());
             for (var finding : PlanVerdict.findingsOf(verdict)) {
-                System.out.println("  " + finding.id() + " " + finding.severity() + ": " + finding.claim());
+                IO.println("  " + finding.id() + " " + finding.severity() + ": " + finding.claim());
             }
             return PlanVerdict.exitCode(verdict);
         } catch (MalformedVerdict e) {
-            System.out.println("MALFORMED  " + e.getMessage());
+            IO.println("MALFORMED  " + e.getMessage());
             return 5;
         }
     }
 
     static String readArg(String arg, boolean fileByDefault) throws IOException {
-        if (arg.equals("-")) return new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
+        if (arg.equals("-")) return new String(System.in.readAllBytes(), UTF_8);
         if (arg.startsWith("@")) return Files.readString(Path.of(arg.substring(1)));
         return fileByDefault ? Files.readString(Path.of(arg)) : arg;
     }
 
     static String firstLine(String s) {
-        var line = s.strip().lines().findFirst().orElse("review").replaceFirst("^#+\\s*", "");
+        var line = s.strip()
+                .lines()
+                .findFirst()
+                .orElse("review")
+                .replaceFirst("^#+\\s*", "");
         return line.length() > 80 ? line.substring(0, 80) : line;
     }
 
+    /// Stdout and stderr of a short helper command (`omp models`, `git rev-parse`, ...). Its output goes to a file, so a hung command cannot block the read past [#EXEC_TIMEOUT].
     static String exec(List<String> cmd) throws IOException, InterruptedException {
-        var p = new ProcessBuilder(cmd).redirectErrorStream(true)
-                .redirectInput(ProcessBuilder.Redirect.from(Path.of("/dev/null").toFile())).start();
-        var out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        p.waitFor();
-        return out;
+        File devNull = Path.of("/dev/null").toFile();
+        var out = Files.createTempFile("xr-exec", ".out");
+        var p = new ProcessBuilder(cmd)
+                .redirectErrorStream(true)
+                .redirectOutput(out.toFile())
+                .redirectInput(Redirect.from(devNull))
+                .start();
+        try {
+            if (!p.waitFor(EXEC_TIMEOUT.toSeconds(), java.util.concurrent.TimeUnit.SECONDS)) {
+                p.descendants().forEach(ProcessHandle::destroyForcibly);
+                p.destroyForcibly();
+                throw new UserError("`" + String.join(" ", cmd) + "` did not finish within " + EXEC_TIMEOUT.toSeconds() + "s");
+            }
+            return Files.readString(out);
+        } finally {
+            p.destroyForcibly();
+            Files.deleteIfExists(out);
+        }
     }
 }

@@ -15,27 +15,12 @@ import java.util.Map;
 record Chore(List<String> files, String acceptance) {
 
     static Chore parse(String brief) {
-        var files = new ArrayList<String>();
-        String acceptance = null;
-        String section = "";
-        var fence = new StringBuilder();
-        var inFence = false;
-        for (var line : brief.lines().toList()) {
-            if (!inFence && line.startsWith("#")) {
-                section = line.replaceFirst("^#+\\s*", "").strip().toLowerCase();
-                continue;
-            }
-            if (section.equals("files") && line.strip().startsWith("- ")) {
-                files.add(line.strip().substring(2).strip().replace("`", ""));
-            } else if (section.equals("acceptance") && acceptance == null && line.strip().startsWith("```")) {
-                if (inFence) {
-                    acceptance = fence.toString();
-                }
-                inFence = !inFence;
-            } else if (inFence) {
-                fence.append(line).append('\n');
-            }
-        }
+        var files = Markdown.section(brief, "files").stream()
+                .flatMap(s -> s.lines().stream())
+                .filter(l -> l.strip().startsWith("- "))
+                .map(l -> l.strip().substring(2).strip().replace("`", ""))
+                .toList();
+        var acceptance = Markdown.section(brief, "acceptance").flatMap(Markdown.Section::firstFence).orElse(null);
         if (files.isEmpty()) {
             throw new UserError("the brief needs a \"## Files\" section listing, one per \"- \" bullet, every path or glob the chore may change");
         }

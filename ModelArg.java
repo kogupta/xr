@@ -10,8 +10,8 @@ record ModelArg(Optional<String> harness, String model) {
         var slash = arg.indexOf('/');
         if (colon < 0 || (slash >= 0 && slash < colon)) return new ModelArg(Optional.empty(), arg);
         var harness = arg.substring(0, colon);
-        if (!List.of("omp", "agy", "codex", "claude").contains(harness)) {
-            throw new UserError("unknown harness '" + harness + "'; valid: omp, agy, codex, claude");
+        if (!Harness.NAMES.contains(harness)) {
+            throw new UserError("unknown harness '" + harness + "'; valid: " + String.join(", ", Harness.NAMES));
         }
         return new ModelArg(Optional.of(harness), arg.substring(colon + 1));
     }

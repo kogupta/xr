@@ -12,13 +12,11 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 /// claude -p in stream-json. Every turn carries the same settings: hooks, plugins and the output style are off, and only the project's settings load. A review reads the repo and runs read-only git; impl may edit and runs the brief's `## Build` command. Deny rules win over the project's allow rules, so git writes and file edits stay blocked.
-record Claude() implements Harness {
+record Claude() implements SessionHarness {
     static final List<String> READ_ONLY_GIT = List.of("Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
             "Bash(git status:*)", "Bash(git blame:*)");
     static final List<String> GIT_WRITES = List.of("Bash(git * --output*)", "Bash(git commit:*)", "Bash(git push:*)",
             "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git restore:*)");
-    static final List<String> IDE_READ_ONLY = List.of("find", "symbol", "read_batch", "diagnostics", "test", "project_outline",
-            "structural_search", "search_text", "idea_facade_status");
     static final List<Effort> LEVELS = List.of(Effort.LOW, Effort.MEDIUM, Effort.HIGH, Effort.XHIGH, Effort.MAX);
 
     public String name() {
@@ -30,14 +28,12 @@ record Claude() implements Harness {
         return new ModelCatalog(Stream.of("opus", "sonnet", "haiku", "fable").map(id -> new Model(id, LEVELS)).toList());
     }
 
-    public boolean supportsIde() {
-        return true;
-    }
-
-    public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
-            throws IOException {
-        var impl = review.kind().equals("impl");
-        var tools = new ArrayList<>(List.of("Read", "Grep", "Glob", "Bash"));
+    public List<String> command(TurnSpec.Agent turn) throws IOException {
+        var review = turn.review();
+        var runDir = turn.runDir();
+        var impl = turn.kind() instanceof Kind.Impl;
+        // With --ide strict the facade is the only search: no Grep or Glob, and Bash keeps only the rules below.
+        var tools = new ArrayList<>(turn.nav() == Ide.Nav.IDE_ONLY ? List.of("Read", "Bash") : List.of("Read", "Grep", "Glob", "Bash"));
         var allow = new ArrayList<>(READ_ONLY_GIT);
         var deny = new ArrayList<>(GIT_WRITES);
         if (impl) {
@@ -49,30 +45,29 @@ record Claude() implements Harness {
         var cmd = new ArrayList<>(List.of("claude", "-p", "--output-format", "stream-json", "--verbose",
                 "--permission-mode", impl ? "acceptEdits" : "dontAsk", "--permission-prompts", "none",
                 "--strict-mcp-config", "--settings", "{\"disableAllHooks\":true,\"outputStyle\":\"default\"}",
-                "--setting-sources", "project", "--model", review.model(), "--effort", thinking,
+                "--setting-sources", "project", "--model", review.model(), "--effort", turn.thinking().key(),
                 "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
                 "--tools", String.join(",", tools)));
-        if (review.kind().equals("plan")) {
+        if (turn.kind() instanceof Kind.Plan) {
             cmd.addAll(List.of("--json-schema", Files.readString(template("plan-verdict.schema.json"))));
         }
-        if (ide) {
-            cmd.addAll(List.of("--mcp-config", facadeConfig(Path.of(review.project())).orElseThrow().toString()));
-            IDE_READ_ONLY.forEach(t -> allow.add("mcp__idea-facade4j__" + t));
-            if (impl) List.of("refactor", "edit").forEach(t -> allow.add("mcp__idea-facade4j__" + t));
+        if (turn.nav().ide()) {
+            cmd.addAll(List.of("--mcp-config", facadeConfig(review.project()).orElseThrow().toString()));
+            IntelliJ.facadeTools(impl).forEach(t -> allow.add("mcp__idea-facade4j__" + t));
         }
         cmd.add("--allowedTools");
         cmd.addAll(allow);
         cmd.add("--disallowedTools");
         cmd.addAll(deny);
-        if (review.session() != null) cmd.addAll(List.of("--resume", review.session()));
+        review.session().ifPresent(id -> cmd.addAll(List.of("--resume", id)));
         cmd.add("--"); // the message follows `--` so the variadic flags above cannot take it
-        cmd.add(message);
+        cmd.add(turn.message());
         return cmd;
     }
 
-    public void env(Map<String, String> env, boolean ide) {
+    public void env(Map<String, String> env, Ide.Nav nav) {
         env.keySet().removeIf(k -> k.equals("CLAUDECODE") || k.startsWith("CLAUDE_CODE_")); // the caller's session is not this one
-        if (ide) {
+        if (nav.ide()) {
             IntelliJ.facadeEnv(env);
         }
     }
@@ -127,20 +122,12 @@ record Claude() implements Harness {
 
     /// The `## Build` command of a brief: the first non-blank line under the heading, with backticks and fences dropped.
     static String build(String brief) {
-        var section = "";
-        var inFence = false;
-        for (var line : brief.lines().toList()) {
-            if (line.strip().startsWith("```")) {
-                inFence = !inFence;
-                continue;
-            }
-            if (!inFence && line.startsWith("#")) {
-                section = line.replaceFirst("^#+\\s*", "").strip().toLowerCase();
-                continue;
-            }
-            var text = line.strip().replace("`", "").strip();
-            if (section.equals("build") && !text.isEmpty()) return text;
-        }
-        throw new UserError("a claude impl brief needs a \"## Build\" section with the build and test command");
+        return Markdown.section(brief, "build").stream()
+                .flatMap(s -> s.lines().stream())
+                .filter(l -> !l.strip().startsWith("```"))
+                .map(l -> l.strip().replace("`", "").strip())
+                .filter(t -> !t.isEmpty())
+                .findFirst()
+                .orElseThrow(() -> new UserError("a claude impl brief needs a \"## Build\" section with the build and test command"));
     }
 }

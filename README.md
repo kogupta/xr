@@ -16,7 +16,7 @@ State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`,
 
 ## Plan review
 
-`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself, and `--no-loop` or `--max-rounds N` (default 5). Each turn must end with a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. Codex and claude also get the verdict schema from `plan-verdict.schema.json`; omp and agy rely on the fenced JSON block that `nudge-plan.md` asks for.
+`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself, and `--no-loop` or `--max-rounds N` (default 5). Each turn must end with a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. Codex and claude also get the verdict schema from `plan-verdict.schema.json`; omp relies on the fenced JSON block that `nudge-plan.md` asks for. agy runs chores only, so `start`, `impl` and `plan` refuse an `agy:` model.
 
 The loop is on by default. After a REVISE, xr prints the open finding ids and the next `xr ask` command. Answer with `xr ask <id> @file`, where the file has a `## Dispositions` section with one line per open finding:
 
@@ -31,6 +31,12 @@ Each resolution is `accepted`, `rejected` or `superseded`, and every line needs 
 Exit codes for `xr plan` and for `xr ask` on a plan session: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 6 REVISE at the round limit, 1 run failed, 2 usage.
 
 `xr verdict-check <file>` reads a saved final answer with the same rules and exits with the same codes. The cases under `fixtures/verdict` cover each one.
+
+## IDE navigation
+
+`--ide auto|require|strict|off` controls the IntelliJ facade (`idea-facade4j`) for `start`, `impl`, `plan` and `ask`. The project needs a `.mcp.json` that registers the facade. With `auto` (the default), xr wires the facade when that file exists and IntelliJ answers. With `require`, xr refuses to start without it. With `strict`, xr also takes the shell search tools away: omp gets `--tools=read` (or `read,edit,write` for impl), and claude loses Grep and Glob and keeps only the allowed Bash rules. Use `strict` for a model that keeps using grep and sed when the facade is there. Codex always keeps its shell, so `--ide strict` on codex is a usage error.
+
+Codex gets the facade through `-c mcp_servers.idea-facade4j.*` overrides built from the project's `.mcp.json`, with the read-only facade tools for a review and the edit tools added for impl. Chores never get the facade.
 
 ## Dry run
 

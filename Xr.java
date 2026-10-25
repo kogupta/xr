@@ -28,26 +28,19 @@ public final class Xr {
     static final Path HOME = Path.of(System.getProperty("user.home"));
     static final Path STATE = stateHome().resolve("xr");
     static final Path REVIEWS = STATE.resolve("reviews.jsonl");
-    static final String DEFAULT_MAX_TIME = "45m";
-    static final String DEFAULT_IMPL_MAX_TIME = "90m";
-    static final String DEFAULT_CHORE_MAX_TIME = "30m";
     /// The agy model for chores unless `--model` says otherwise (owner's choice, 2026-10-02).
     static final String DEFAULT_CHORE_MODEL = "gemini-3.8-flash-medium";
     static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
     /// Extra time after a turn's `--max-time` before xr kills it: omp and agy stop themselves at max-time, codex and claude have no such flag. XR_KILL_GRACE_S (tests) replaces it.
     static final Duration KILL_GRACE = Optional.ofNullable(System.getenv("XR_KILL_GRACE_S")).map(s -> Duration.ofSeconds(Long.parseLong(s)))
             .orElse(Duration.ofMinutes(2));
-    /// Exit code of a turn that xr killed at its time limit, as timeout(1) reports it.
-    static final int TIMED_OUT = 124;
-    /// Exit code of a crash inside xr (an unexpected exception), so it is never read as a failed model run (1) or a usage error (2).
-    static final int INTERNAL_ERROR = 70;
     static final Duration EXEC_TIMEOUT = Duration.ofMinutes(2);
     static final List<String> SESSION_FLAGS = List.of("model", "thinking", "project", "title", "add-dir", "max-time", "ide");
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
             usage();
-            System.exit(2);
+            System.exit(ExitCode.USAGE.code);
         }
         var rest = List.of(args).subList(1, args.length);
         try {
@@ -73,16 +66,16 @@ public final class Xr {
                 case "verdict-check" -> System.exit(verdictCheck(Flags.parse(rest)));
                 default -> {
                     usage();
-                    System.exit(2);
+                    System.exit(ExitCode.USAGE.code);
                 }
             }
         } catch (UserError e) {
             System.err.println("xr: " + e.getMessage());
-            System.exit(2);
+            System.exit(ExitCode.USAGE.code);
         } catch (Exception | StackOverflowError e) {
             System.err.println("xr: internal error: " + e);
             e.printStackTrace();
-            System.exit(INTERNAL_ERROR);
+            System.exit(ExitCode.INTERNAL_ERROR.code);
         }
     }
 
@@ -93,16 +86,17 @@ public final class Xr {
                                              codex: ~/.codex cache; claude: fixed); --refresh reloads the omp list
                   xr start --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
-                           [--ide auto|require|off]  auto (default): IDE tools when the project's .mcp.json has an
+                           [--ide auto|require|strict|off]  auto (default): IDE tools when the project's .mcp.json has an
                                                      idea-facade4j entry and IntelliJ is ready, else a warning;
-                                                     require: fail when IntelliJ is not ready; off: no IDE tools.
-                                                     codex has no IDE tools: auto and off run without them, require is an error
+                                                     require: fail when IntelliJ is not ready; off: no IDE tools;
+                                                     strict: require, and no built-in search (omp: no bash, grep, glob;
+                                                     claude: no Grep, Glob). codex takes no strict: its shell reads files
                   xr impl  (same flags as start; --max-time defaults to 90m)
                            an implementation session: may edit the project, never commits; a claude impl brief needs
                            a "## Build" section with the build and test command
                   xr plan --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
                            --plan <abs path of the plan file> [--no-loop] [--max-rounds 5] [--title <t>] [--add-dir <abs dir>[,...]]
-                           [--max-time 45m] [--ide auto|require|off] <brief.md | ->
+                           [--max-time 45m] [--ide auto|require|strict|off] <brief.md | ->
                            a read-only reviewer of the plan file. Each turn ends with a verdict: AGREE, REVISE or BLOCKED.
                            Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 6 REVISE at the round limit, 1 run failed.
                            Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
@@ -114,7 +108,7 @@ public final class Xr {
                            checks: HEAD and branch unchanged, only listed files changed, acceptance exits 0 (exit 1 if not)
                   xr agy-models [--refresh]                  agy model list, cached 7 days; --refresh reloads it
                   xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
-                  xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|off]
+                  xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|strict|off]
                                              (--thinking changes effort for this and later turns; same model;
                                               a review stays a review, an impl session stays an impl session, a plan stays a plan)
                   xr status [<review-id>]
@@ -130,44 +124,42 @@ public final class Xr {
     static void models(Flags f) throws IOException, InterruptedException {
         var name = f.get("harness").orElse("omp");
         if (f.get("refresh").isPresent()) ModelCache.expire(name);
-        var catalog = Harness.named(name).catalog();
+        var catalog = SessionHarness.named(name).catalog();
         if (catalog.models().isEmpty()) {
             throw new UserError("`" + name + " models` returned no models; run `" + name + " login` first");
         }
         catalog.models().forEach(m -> IO.println(m.id() + "  thinking: " + String.join(",", m.thinking().stream().map(Effort::key).toList())));
     }
 
-    /// `kind` is "review" (read-only by instruction, nudge.md), "impl" (may edit, never commits, nudge-impl.md) or "plan" (read-only, ends with a verdict; see [#planRound]).
-    static int start(Flags f, String kind) throws IOException, InterruptedException {
+    /// A review, impl or plan session in omp, codex or claude (see [Kind]).
+    static int start(Flags f, String kindKey) throws IOException, InterruptedException {
         var asked = ModelArg.parse(f.required("model", "pick one from `xr models`"));
-        var harness = Harness.named(asked.harness().orElse("omp"));
-        if (harness instanceof Agy) throw new UserError("start runs omp, codex or claude; a chore runs in agy (xr chore)");
-        var model = asked.model();
-        var thinking = f.required("thinking", "pick a level listed for the model in `xr models`");
+        var harness = asked.harness().map(SessionHarness::named).orElse(new Omp());
+        var thinking = Effort.parse(f.required("thinking", "pick a level listed for the model in `xr models`"));
         var project = projectDir(f, "absolute path of the repo to work in");
         if (f.positional().size() != 1) {
             throw new UserError("start takes exactly one brief file (or - for stdin)");
         }
-        var plan = kind.equals("plan") ? PlanSpec.parse(f) : null;
-        var addDirs = f.get("add-dir").map(Xr::addDirs).orElse(List.of());
-        var maxTime = f.get("max-time").orElse(kind.equals("impl") ? DEFAULT_IMPL_MAX_TIME : DEFAULT_MAX_TIME);
-        maxTime(maxTime);
-        if (harness instanceof Omp) checkOmpFlags();
-        var resolved = harness.resolve(model, Effort.parse(thinking));
         var mode = requestedIde(f, Ide.AUTO);
-        var ide = ideFor(harness, mode, project);
+        Kind.Agent kind = switch (kindKey) {
+            case "impl" -> new Kind.Impl(harness, mode);
+            case "plan" -> new Kind.Plan(harness, mode, PlanSpec.parse(f));
+            default -> new Kind.Review(harness, mode);
+        };
+        var addDirs = f.get("add-dir").map(Xr::addDirs).orElse(List.of());
+        var maxTime = f.get("max-time").map(Xr::maxTime).orElse(kind.defaultMaxTime());
+        if (harness instanceof Omp) checkOmpFlags();
+        var resolved = harness.resolve(asked.model(), thinking);
+        var nav = nav(kind, project);
         var brief = readArg(f.positional().getFirst(), true);
-        if (harness instanceof Claude && kind.equals("impl")) Claude.build(brief); // refuses before any model turn
+        if (harness instanceof Claude && kind instanceof Kind.Impl) Claude.build(brief); // refuses before any model turn
 
         var runDir = newRunDir();
-        var id = runDir.getFileName().toString();
         Files.writeString(runDir.resolve("brief.md"), brief);
-        writeRunConfig(runDir, project, kind, ide);
-
-        var review = new Review(id, kind, harness.name(), resolved.id(), thinking, project.toString(), String.join(",", addDirs), mode,
-                f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>(), plan);
-        var message = plan == null ? brief : "Plan file: " + plan.path() + "\n\n" + brief;
-        return runTurn(review, message, thinking, maxTime, ide);
+        var review = new Review(runDir.getFileName().toString(), kind, resolved.id(), project, addDirs,
+                f.get("title").orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
+        var message = kind instanceof Kind.Plan p ? "Plan file: " + p.spec().path() + "\n\n" + brief : brief;
+        return runTurn(new TurnSpec.Agent(review, kind, 1, message, thinking, maxTime, nav), List.of());
     }
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result itself after every turn (see [Chore#verify]).
@@ -177,8 +169,8 @@ public final class Xr {
         if (f.positional().size() != 1) {
             throw new UserError("chore takes exactly one brief file (or - for stdin)");
         }
-        var maxTime = f.get("max-time").orElse(DEFAULT_CHORE_MAX_TIME);
-        maxTime(maxTime);
+        var kind = new Kind.Chore();
+        var maxTime = f.get("max-time").map(Xr::maxTime).orElse(kind.defaultMaxTime());
         if (!AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
         }
@@ -186,14 +178,11 @@ public final class Xr {
         Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
 
         var runDir = newRunDir();
-        var id = runDir.getFileName().toString();
         Files.writeString(runDir.resolve("brief.md"), brief);
         Chore.Baseline.capture(project).save(runDir);
-        writeRunConfig(runDir, project, "chore", false);
-
-        var review = new Review(id, "chore", "agy", model, "-", project.toString(), "", Ide.OFF,
-                f.get("title").orElse(firstLine(brief)), runDir.toString(), null, new ArrayList<>());
-        return runTurn(review, brief, "-", maxTime, false);
+        var review = new Review(runDir.getFileName().toString(), kind, model, project, List.of(),
+                f.get("title").orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
+        return runTurn(new TurnSpec.Chore(review, 1, brief, maxTime), List.of());
     }
 
     static void preflight(Flags f) throws IOException, InterruptedException {
@@ -264,73 +253,79 @@ public final class Xr {
             throw new UserError("ask takes [<review-id>] <message | @file>");
         }
         var review = Reviews.find(pos.size() == 2 ? pos.getFirst() : null);
-        if (review.session() == null) {
+        if (review.session().isEmpty()) {
             throw new UserError("review " + review.id() + " has no session id yet (first turn still running or failed)");
         }
         if (review.running()) {
             throw new UserError("review " + review.id() + " is still running; wait for it to finish");
         }
         var message = readArg(pos.getLast(), false);
-        var dispositions = List.<Disposition>of();
-        if (review.plan() != null) {
-            dispositions = planDispositions(review, message);
-            message = "Plan file (read it again, the planner may have changed it): " + review.plan().path() + "\n\n" + message;
-        }
+        var n = review.turns().size() + 1;
         if (f.get("add-dir").isPresent()) {
-            var dirs = new java.util.LinkedHashSet<>(review.addDirs().isEmpty() ? List.of() : List.of(review.addDirs().split(",")));
+            var dirs = new java.util.LinkedHashSet<>(review.addDirs());
             dirs.addAll(addDirs(f.get("add-dir").get()));
-            review = review.withAddDirs(String.join(",", dirs));
+            review = review.withAddDirs(List.copyOf(dirs));
         }
-        var thinking = review.turns().getLast().thinking();
-        if (f.get("thinking").isPresent() && review.kind().equals("chore")) {
-            throw new UserError("a chore has no --thinking: the agy model id carries its effort; start a new chore with another --model");
+        var maxTime = f.get("max-time").map(Xr::maxTime).orElse(review.kind().defaultMaxTime());
+        switch (review.kind()) {
+            case Kind.Chore c -> {
+                if (f.get("thinking").isPresent()) {
+                    throw new UserError("a chore has no --thinking: the agy model id carries its effort; start a new chore with another --model");
+                }
+                if (f.get("ide").isPresent()) throw new UserError("a chore has no --ide: it runs in agy without IDE tools");
+                return runTurn(new TurnSpec.Chore(review, n, message, maxTime), List.of());
+            }
+            case Kind.Agent agent -> {
+                var dispositions = List.<Disposition>of();
+                if (agent instanceof Kind.Plan p) {
+                    dispositions = planDispositions(review, p.spec(), message);
+                    message = "Plan file (read it again, the planner may have changed it): " + p.spec().path() + "\n\n" + message;
+                }
+                Effort thinking;
+                if (f.get("thinking").isPresent()) {
+                    if (agent.harness() instanceof Omp) checkOmpFlags();
+                    thinking = Effort.parse(f.get("thinking").get());
+                    agent.harness().resolve(review.model(), thinking);
+                } else {
+                    var id = review.id();
+                    thinking = review.turns().getLast().thinking()
+                            .orElseThrow(() -> new UserError("the last turn of " + id + " has no thinking level; pass --thinking"));
+                }
+                var kind = agent.withIde(requestedIde(f, agent.ide()));
+                review = review.withKind(kind);
+                return runTurn(new TurnSpec.Agent(review, kind, n, message, thinking, maxTime, nav(kind, review.project())), dispositions);
+            }
         }
-        if (f.get("thinking").isPresent()) {
-            if (review.harness() instanceof Omp) checkOmpFlags();
-            thinking = f.get("thinking").get();
-            review.harness().resolve(review.model(), Effort.parse(thinking));
-        }
-        if (f.get("ide").isPresent() && review.kind().equals("chore")) {
-            throw new UserError("a chore has no --ide: it runs in agy without IDE tools");
-        }
-        var maxTime = f.get("max-time").orElse(review.defaultMaxTime());
-        maxTime(maxTime);
-        review = review.withIde(requestedIde(f, review.ide()));
-        var ide = !review.kind().equals("chore") && ideFor(review.harness(), review.ide(), Path.of(review.project()));
-        return runTurn(review, review.turns().size() + 1, message, thinking, maxTime, ide, dispositions);
     }
 
     static void status(Flags f) throws IOException {
         var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
         var turn = review.turns().getLast();
-        var log = Path.of(turn.log());
-        var events = review.harness().parse(Path.of(review.runDir()), turn.n());
-        var elapsed = Duration.between(Instant.parse(turn.started()),
-                turn.ended() == null ? Instant.now() : Instant.parse(turn.ended()));
-        System.out.printf("%-8s %s  %s%n", review.kind(), review.id(), review.title());
-        System.out.printf("model    %s  thinking=%s%n", review.model(), turn.thinking());
+        var events = review.harness().parse(review.runDir(), turn.n());
+        System.out.printf("%-8s %s  %s%n", review.kind().key(), review.id(), review.title());
+        System.out.printf("model    %s  thinking=%s%n", review.model(), turn.thinking().map(Effort::key).orElse("-"));
         System.out.printf("project  %s%n", review.project());
-        System.out.printf("session  %s%n", Optional.ofNullable(review.session()).orElse("-"));
-        System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.state(), elapsed.toSeconds());
-        if (review.plan() != null) {
+        System.out.printf("session  %s%n", review.session().orElse("-"));
+        System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.status().key(), turn.elapsed().toSeconds());
+        if (review.kind() instanceof Kind.Plan p) {
             var verdicts = verdicts(review.id());
             var last = verdicts.isEmpty() ? "none" : verdicts.getLast().str("verdict");
             var open = openIds(lastValidVerdict(review.id()));
-            System.out.printf("round    %d/%d  last=%s  open=%s%n", turn.n(), review.plan().maxRounds(), last,
+            System.out.printf("round    %d/%d  last=%s  open=%s%n", turn.n(), p.spec().maxRounds(), last,
                     open.isEmpty() ? "-" : String.join(",", open));
         }
-        if (!review.kind().equals("chore") && review.ide() != Ide.OFF) {
+        if (review.kind() instanceof Kind.Agent a && a.ide() != Ide.OFF) {
             System.out.printf("nav      %s%n", navMix(events.toolCalls()));
         }
         System.out.printf("tools    %d calls%s%n", events.toolCalls().size(),
                 events.toolCalls().isEmpty() ? "" : "  last: " + events.toolCalls().getLast());
-        System.out.printf("log      %s%n", log);
+        System.out.printf("log      %s%n", turn.log());
     }
 
     static void result(Flags f) throws IOException {
         var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
         if (f.get("json").isPresent()) {
-            if (review.plan() == null) throw new UserError("--json prints a plan verdict; review " + review.id() + " is not a plan");
+            if (!(review.kind() instanceof Kind.Plan)) throw new UserError("--json prints a plan verdict; review " + review.id() + " is not a plan");
             var verdicts = verdicts(review.id());
             if (verdicts.isEmpty()) throw new UserError("review " + review.id() + " has no verdict yet");
             IO.println(Json.render(verdicts.getLast()));
@@ -339,14 +334,15 @@ public final class Xr {
         var n = f.get("turn").map(Xr::turnNumber).orElse(review.turns().size());
         var turn = review.turns().stream().filter(t -> t.n() == n).findFirst()
                 .orElseThrow(() -> new UserError("no turn " + n + " in review " + review.id()));
-        var text = review.harness().parse(Path.of(review.runDir()), n).finalText();
-        IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.state() + ")" : text);
+        var text = review.harness().parse(review.runDir(), n).finalText();
+        IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.status().key() + ")" : text);
     }
 
     static void list() throws IOException {
         for (var r : Reviews.all().values()) {
             var last = r.turns().getLast();
-            System.out.printf("%s  %-6s %-8s turns=%d  %s  %s%n", r.id(), r.kind(), last.state(), r.turns().size(), r.model(), r.title());
+            System.out.printf("%s  %-6s %-8s turns=%d  %s  %s%n", r.id(), r.kind().key(), last.status().key(), r.turns().size(), r.model(),
+                    r.title());
         }
     }
 
@@ -375,34 +371,34 @@ public final class Xr {
         return lock;
     }
 
-    static int runTurn(Review review, String message, String thinking, String maxTime, boolean ide) throws IOException, InterruptedException {
-        return runTurn(review, 1, message, thinking, maxTime, ide, List.of());
-    }
-
     /// `dispositions` are the answers to the open findings of a plan round; they are recorded with the turn's start.
-    static int runTurn(Review review, int n, String message, String thinking, String maxTime, boolean ide, List<Disposition> dispositions)
-            throws IOException, InterruptedException {
-        var chore = review.kind().equals("chore");
-        var runDir = Path.of(review.runDir());
+    static int runTurn(TurnSpec turn, List<Disposition> dispositions) throws IOException, InterruptedException {
+        var review = turn.review();
+        var n = turn.n();
+        var runDir = review.runDir();
         var log = runDir.resolve("turn-" + n + ".jsonl");
         var harness = review.harness();
+        var nav = turn instanceof TurnSpec.Agent a ? a.nav() : Ide.Nav.NONE;
         var lock = launchLock(harness.name());
         Process proc;
         String planSha = null;
         try {
             ensureNoneRunning(review);
-            if (review.plan() != null) planSha = Chore.sha256(Files.readAllBytes(Path.of(review.plan().path())));
+            if (review.kind() instanceof Kind.Plan p) planSha = Chore.sha256(Files.readAllBytes(p.spec().path()));
             // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
-            Files.writeString(runDir.resolve("turn-" + n + "-message.md"), message);
-            writeRunConfig(runDir, Path.of(review.project()), review.kind(), ide); // every turn gets the current nudge and overlay
-            var cmd = harness.command(review, n, runDir, message, thinking, maxTime, ide);
+            Files.writeString(runDir.resolve("turn-" + n + "-message.md"), turn.message());
+            writeRunConfig(runDir, review.project(), review.kind(), nav.ide()); // every turn gets the current nudge and overlay
+            var cmd = switch (turn) {
+                case TurnSpec.Agent a -> a.kind().harness().command(a);
+                case TurnSpec.Chore c -> new Agy().command(c);
+            };
 
             var pb = new ProcessBuilder(cmd)
-                    .directory(Path.of(review.project()).toFile())
+                    .directory(review.project().toFile())
                     .redirectInput(Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
                     .redirectOutput(log.toFile())
                     .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
-            harness.env(pb.environment(), ide);
+            harness.env(pb.environment(), nav);
 
             if ("1".equals(System.getenv("XR_DRY_RUN"))) {
                 var hold = System.getenv("XR_DRY_RUN_HOLD_MS"); // test hook: keep the launch lock while a concurrent xr call runs
@@ -412,20 +408,21 @@ public final class Xr {
                 return 0;
             }
             proc = pb.start();
-            var start = Map.<String, Object>of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
-                    "pid", proc.pid(), "log", log.toString(), "thinking", thinking,
-                    "addDirs", review.addDirs(), "ide", review.ide().key());
-            var startEv = new LinkedHashMap<>(start);
-            // With the pid's start time, a later process that reuses the pid is not taken for this turn (see Turn#state).
+            var startEv = new LinkedHashMap<String, Object>(Map.of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
+                    "pid", proc.pid(), "log", log.toString(), "addDirs", review.addDirs().stream().map(Path::toString).toList()));
+            // With the pid's start time, a later process that reuses the pid is not taken for this turn (see Turn#status).
             proc.info().startInstant().ifPresent(t -> startEv.put("pidStart", t.toString()));
+            if (turn instanceof TurnSpec.Agent a) {
+                startEv.put("thinking", a.thinking().key());
+                startEv.put("ide", a.kind().ide().key());
+            }
             if (n == 1) {
-                startEv.putAll(Map.of("model", review.model(), "thinking", review.thinking(), "project", review.project(),
-                        "addDirs", review.addDirs(), "title", review.title(), "runDir", review.runDir(), "kind", review.kind(),
-                        "harness", review.harnessName()));
-                if (review.plan() != null) {
-                    startEv.put("plan", review.plan().path());
-                    startEv.put("loop", review.plan().loop());
-                    startEv.put("maxRounds", review.plan().maxRounds());
+                startEv.putAll(Map.of("model", review.model(), "project", review.project().toString(), "title", review.title(),
+                        "runDir", runDir.toString(), "kind", review.kind().key(), "harness", harness.name()));
+                if (review.kind() instanceof Kind.Plan p) {
+                    startEv.put("plan", p.spec().path().toString());
+                    startEv.put("loop", p.spec().loop());
+                    startEv.put("maxRounds", p.spec().maxRounds());
                 }
             }
             Reviews.append(startEv);
@@ -433,9 +430,9 @@ public final class Xr {
         } finally {
             lock.channel().close(); // releases the launch lock
         }
-        System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind(), review.id(), n, proc.pid(), log);
+        System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind().key(), review.id(), n, proc.pid(), log);
 
-        var limit = maxTime(maxTime).plus(KILL_GRACE);
+        var limit = turn.maxTime().plus(KILL_GRACE);
         int exit;
         if (proc.waitFor(limit.toSeconds(), java.util.concurrent.TimeUnit.SECONDS)) {
             exit = proc.exitValue();
@@ -443,9 +440,9 @@ public final class Xr {
             proc.descendants().forEach(ProcessHandle::destroyForcibly);
             proc.destroyForcibly();
             proc.waitFor();
-            exit = TIMED_OUT;
-            System.err.printf("xr: %s %s turn %d killed after %ds (--max-time %s plus %ds grace)%n", review.kind(), review.id(), n,
-                    limit.toSeconds(), maxTime, KILL_GRACE.toSeconds());
+            exit = ExitCode.TIMED_OUT.code;
+            System.err.printf("xr: %s %s turn %d killed after %ds (--max-time %s plus %ds grace)%n", review.kind().key(), review.id(), n,
+                    limit.toSeconds(), turn.maxTimeArg(), KILL_GRACE.toSeconds());
         }
         var events = harness.parse(runDir, n);
         var endEv = new LinkedHashMap<String, Object>(Map.of("ev", "end", "id", review.id(), "turn", n,
@@ -453,19 +450,21 @@ public final class Xr {
         events.sessionId().ifPresent(s -> endEv.put("session", s));
         Reviews.append(endEv);
 
-        System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind(), review.id(), n, exit, events.toolCalls().size(),
-                ide ? "  nav: " + navMix(events.toolCalls()) : "");
+        System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind().key(), review.id(), n, exit, events.toolCalls().size(),
+                nav.ide() ? "  nav: " + navMix(events.toolCalls()) : "");
         var text = events.finalText();
         IO.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
-        if (review.kind().equals("plan")) return planRound(review, n, exit, events, planSha);
-        if (!chore) {
-            return exit;
-        }
-        // The chore's own report is not trusted: xr checks the tree and runs the acceptance command itself.
-        var verdict = Chore.verify(Path.of(review.project()), runDir, n);
-        IO.println();
-        IO.println(verdict.report());
-        return exit == 0 && verdict.passed() ? 0 : 1;
+        return switch (review.kind()) {
+            case Kind.Plan p -> planRound(review, p.spec(), n, exit, events, planSha);
+            case Kind.Agent a -> exit;
+            case Kind.Chore c -> {
+                // The chore's own report is not trusted: xr checks the tree and runs the acceptance command itself.
+                var verdict = Chore.verify(review.project(), runDir, n);
+                IO.println();
+                IO.println(verdict.report());
+                yield exit == 0 && verdict.passed() ? ExitCode.OK.code : ExitCode.FAILED.code;
+            }
+        };
     }
 
     /// Semantic (IDE symbol graph) vs text-search calls, so drift towards grep shows up after every turn.
@@ -476,15 +475,10 @@ public final class Xr {
         return "semantic=" + semantic + " text=" + text + (text > 2 * Math.max(1, semantic) ? "  (text-heavy)" : "");
     }
 
-    static void writeRunConfig(Path runDir, Path project, String kind, boolean ide) throws IOException {
+    static void writeRunConfig(Path runDir, Path project, Kind kind, boolean ide) throws IOException {
         // omp's default MCP startup window (250ms) is shorter than the facade's cold start.
         Files.writeString(runDir.resolve("overlay.yml"), "mcp:\n  startupTimeoutMs: 15000\n");
-        var template = switch (kind) {
-            case "impl" -> template("nudge-impl.md");
-            case "chore" -> template("nudge-chore.md");
-            case "plan" -> template("nudge-plan.md");
-            default -> template("nudge.md");
-        };
+        var template = template(kind.nudge());
         // A template marks where the IDE part goes with {{IDE}}; without IDE tools the marker is dropped.
         var ideText = ide ? Files.readString(template("nudge-ide.md")).stripTrailing() : "";
         var nudge = Files.readString(template).replace("{{IDE}}", ideText).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
@@ -502,7 +496,7 @@ public final class Xr {
         }
     }
 
-    /// The mode asked for on the command line, else `fallback` (start defaults to auto; ask keeps the session's mode). It is stored as asked: XR_NO_IDE=1 only turns IDE tools off for this invocation (see [#ideOn]).
+    /// The mode asked for on the command line, else `fallback` (start defaults to auto; ask keeps the session's mode). It is stored as asked: XR_NO_IDE=1 only turns IDE tools off for this invocation (see [#nav]).
     static Ide requestedIde(Flags f, Ide fallback) {
         var asked = f.get("ide").map(Ide::parse);
         if (asked.isPresent() && asked.get() != Ide.OFF && "1".equals(System.getenv("XR_NO_IDE"))) {
@@ -511,35 +505,33 @@ public final class Xr {
         return asked.orElse(fallback);
     }
 
-    /// Whether this turn gets IDE tools. `require` preflights and fails if IntelliJ is not ready. `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning.
-    static boolean ideOn(Ide mode, Path project) throws IOException, InterruptedException {
-        if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return false;
+    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search, which codex cannot do (its shell is how it reads files). `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning.
+    static Ide.Nav nav(Kind.Agent kind, Path project) throws IOException, InterruptedException {
+        var mode = kind.ide();
+        if (mode == Ide.STRICT && kind.harness() instanceof Codex) {
+            throw new UserError("--ide strict cannot take the shell away from codex; use --ide require");
+        }
+        if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return Ide.Nav.NONE;
+        var required = mode == Ide.REQUIRE || mode == Ide.STRICT;
         if (facadeConfig(project).isEmpty()) {
-            if (mode == Ide.REQUIRE) {
-                throw new UserError("--ide require needs a .mcp.json that registers idea-facade4j in " + project
+            if (required) {
+                throw new UserError("--ide " + mode.key() + " needs a .mcp.json that registers idea-facade4j in " + project
                         + " or a parent up to the git top-level");
             }
-            return false;
+            return Ide.Nav.NONE;
         }
-        if (mode == Ide.REQUIRE) {
+        if (required) {
             IntelliJ.preflight(project);
-            return true;
+            return mode == Ide.STRICT ? Ide.Nav.IDE_ONLY : Ide.Nav.IDE;
         }
         try {
             IntelliJ.preflight(project);
-            return true;
+            return Ide.Nav.IDE;
         } catch (UserError e) {
             System.err.println("xr: --ide auto: IntelliJ not ready (" + e.getMessage().lines().findFirst().orElse("")
                     + "); running without IDE tools");
-            return false;
+            return Ide.Nav.NONE;
         }
-    }
-
-    /// Whether this turn gets IDE tools. A harness without IDE support runs without them, and `require` is an error.
-    static boolean ideFor(Harness harness, Ide mode, Path project) throws IOException, InterruptedException {
-        if (harness.supportsIde()) return ideOn(mode, project);
-        if (mode == Ide.REQUIRE) throw new UserError(harness.name() + " runs without IDE tools; use --ide auto or off");
-        return false;
     }
 
     /// The .mcp.json in the project, or in a parent up to and including the git top-level, that registers idea-facade4j.
@@ -582,10 +574,10 @@ public final class Xr {
     }
 
     /// `--add-dir a,b`: existing absolute directories.
-    static List<String> addDirs(String value) {
-        var dirs = List.of(value.split(","));
+    static List<Path> addDirs(String value) {
+        var dirs = java.util.Arrays.stream(value.split(",")).map(Path::of).toList();
         for (var d : dirs) {
-            if (!Path.of(d).isAbsolute() || !Files.isDirectory(Path.of(d))) {
+            if (!d.isAbsolute() || !Files.isDirectory(d)) {
                 throw new UserError("--add-dir must be existing absolute directories: " + d);
             }
         }
@@ -631,35 +623,24 @@ public final class Xr {
 
     /// The `## Dispositions` lines of an `ask` message, checked against the open finding ids before any turn starts.
     static List<Disposition> dispositions(String message, List<String> open) {
-        var lines = new ArrayList<String>();
-        var section = "";
-        var found = false;
-        for (var line : message.lines().toList()) {
-            if (line.startsWith("#")) {
-                section = line.replaceFirst("^#+\\s*", "").strip().toLowerCase();
-                found |= section.equals("dispositions");
-            } else if (section.equals("dispositions") && !line.isBlank()) {
-                lines.add(line.strip());
-            }
-        }
-        if (!found) {
+        var section = Markdown.section(message, "dispositions");
+        if (section.isEmpty()) {
             if (open.isEmpty()) return List.of();
             throw new UserError("the message needs a \"## Dispositions\" section with one line per open finding: " + String.join(", ", open));
         }
         var out = new ArrayList<Disposition>();
         var seen = new java.util.HashSet<String>();
-        for (var line : lines) {
+        for (var line : section.get().lines().stream().filter(l -> !l.isBlank()).map(String::strip).toList()) {
             var m = DISPOSITION.matcher(line.startsWith("- ") ? line.substring(2).strip() : line);
             if (!m.matches()) {
                 throw new UserError("a disposition line reads `<id>: accepted|rejected|superseded - <reason>`; got: " + line);
             }
             var id = m.group(1);
-            var resolution = m.group(2);
+            var key = m.group(2);
             var reason = m.group(3) == null ? "" : m.group(3).strip();
-            if (!List.of("accepted", "rejected", "superseded").contains(resolution)) {
-                throw new UserError("unknown resolution '" + resolution + "' for " + id + "; valid: accepted, rejected, superseded");
-            }
-            if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + resolution + " -'");
+            var resolution = Disposition.Resolution.of(key)
+                    .orElseThrow(() -> new UserError("unknown resolution '" + key + "' for " + id + "; valid: accepted, rejected, superseded"));
+            if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + key + " -'");
             if (!open.contains(id)) {
                 throw new UserError(id + " is not an open finding (open: " + (open.isEmpty() ? "none" : String.join(", ", open)) + ")");
             }
@@ -673,13 +654,13 @@ public final class Xr {
     }
 
     /// The dispositions of an `ask` on a plan review, checked against the last valid verdict's findings. An accepted finding with an unchanged plan only warns.
-    static List<Disposition> planDispositions(Review review, String message) throws IOException {
+    static List<Disposition> planDispositions(Review review, PlanSpec plan, String message) throws IOException {
         var last = lastValidVerdict(review.id());
         var found = dispositions(message, openIds(last));
-        var sha = Chore.sha256(Files.readAllBytes(Path.of(review.plan().path())));
+        var sha = Chore.sha256(Files.readAllBytes(plan.path()));
         if (last.isPresent() && sha.equals(last.get().str("planSha256"))
-                && found.stream().anyMatch(d -> d.resolution().equals("accepted"))) {
-            System.err.println("xr: warning: a finding is accepted but " + review.plan().path() + " is unchanged since round "
+                && found.stream().anyMatch(d -> d.resolution() == Disposition.Resolution.ACCEPTED)) {
+            System.err.println("xr: warning: a finding is accepted but " + plan.path() + " is unchanged since round "
                     + (int) last.get().num("turn") + "; check that the plan was revised");
         }
         return found;
@@ -701,17 +682,10 @@ public final class Xr {
         return items.stream().map(i -> ((Json.Obj) i).str("id")).toList();
     }
 
-    /// The plan options of a plan review, read back from its turn-1 start event; null for every other review.
-    static PlanSpec planSpecOf(Json.Obj ev) {
-        if (ev.str("plan") == null) return null;
-        var loop = !(ev.get("loop") instanceof Json.Bool(boolean value)) || value;
-        return new PlanSpec(ev.str("plan"), loop, (int) ev.num("maxRounds"));
-    }
-
     static LinkedHashMap<String, Object> findingJson(Finding f) {
         var m = new LinkedHashMap<String, Object>();
         m.put("id", f.id());
-        m.put("severity", f.severity());
+        m.put("severity", f.severity().key());
         m.put("claim", f.claim());
         m.put("evidence", f.evidence());
         m.put("required_change", f.requiredChange());
@@ -726,7 +700,7 @@ public final class Xr {
         ev.put("items", items.stream().map(d -> {
             var m = new LinkedHashMap<String, Object>();
             m.put("id", d.id());
-            m.put("resolution", d.resolution());
+            m.put("resolution", d.resolution().key());
             m.put("reason", d.reason());
             return m;
         }).toList());
@@ -734,9 +708,8 @@ public final class Xr {
     }
 
     /// After a plan turn: the verdict event (malformed ones included), the loop lines, and the exit code. 1 when the harness failed, 5 malformed, 6 a REVISE at the round limit.
-    static int planRound(Review review, int n, int exit, TurnResult events, String planSha) throws IOException {
-        if (exit != 0) return 1;
-        var plan = review.plan();
+    static int planRound(Review review, PlanSpec plan, int n, int exit, TurnResult events, String planSha) throws IOException {
+        if (exit != 0) return ExitCode.FAILED.code;
         var ev = new LinkedHashMap<String, Object>();
         ev.put("ev", "verdict");
         ev.put("id", review.id());
@@ -750,7 +723,7 @@ public final class Xr {
             ev.put("planSha256", planSha);
             Reviews.append(ev);
             IO.println("verdict: MALFORMED (" + e.getMessage() + ")");
-            return 5;
+            return ExitCode.MALFORMED.code;
         }
         ev.put("verdict", PlanVerdict.label(verdict));
         ev.put("summary", verdict.summary());
@@ -758,15 +731,15 @@ public final class Xr {
         ev.put("planSha256", planSha);
         Reviews.append(ev);
         IO.println("verdict: " + PlanVerdict.label(verdict));
-        if (!(verdict instanceof PlanVerdict.Revise) || !plan.loop()) return PlanVerdict.exitCode(verdict);
+        if (!(verdict instanceof PlanVerdict.Revise) || !plan.loop()) return PlanVerdict.exitCode(verdict).code;
         var open = PlanVerdict.findingsOf(verdict).stream().map(Finding::id).toList();
         IO.println("round " + n + "/" + plan.maxRounds() + "  open: " + String.join(",", open));
         if (n >= plan.maxRounds()) {
             IO.println("round limit reached; the open findings go to the user");
-            return 6;
+            return ExitCode.ROUND_LIMIT.code;
         }
         IO.println("next: xr ask " + review.id() + " @<dispositions file>");
-        return 3;
+        return ExitCode.REVISE.code;
     }
 
     /// `xr verdict-check <file>`: the verdict of a saved final answer, read the way `xr plan` reads one. Exit 0, 3, 4 or 5.
@@ -778,12 +751,12 @@ public final class Xr {
             var verdict = PlanVerdict.parse(Files.readString(path));
             IO.println(PlanVerdict.label(verdict) + "  " + verdict.summary());
             for (var finding : PlanVerdict.findingsOf(verdict)) {
-                IO.println("  " + finding.id() + " " + finding.severity() + ": " + finding.claim());
+                IO.println("  " + finding.id() + " " + finding.severity().key() + ": " + finding.claim());
             }
-            return PlanVerdict.exitCode(verdict);
+            return PlanVerdict.exitCode(verdict).code;
         } catch (MalformedVerdict e) {
             IO.println("MALFORMED  " + e.getMessage());
-            return 5;
+            return ExitCode.MALFORMED.code;
         }
     }
 

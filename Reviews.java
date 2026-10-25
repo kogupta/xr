@@ -5,7 +5,9 @@ import static xr.Xr.*;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,32 +45,23 @@ final class Reviews {
                 case "start" -> {
                     var r = out.get(id);
                     if (r == null) {
-                        var kind = ev.str("kind");
-                        var harness = ev.str("harness");
-                        r = new Review(id, kind, harness, ev.str("model"), ev.str("thinking"),
-                                ev.str("project"), Optional.ofNullable(ev.str("addDirs")).orElse(""),
-                                Optional.ofNullable(ev.str("ide")).map(Ide::parse).orElse(Ide.AUTO),
-                                ev.str("title"), ev.str("runDir"), null, new ArrayList<>(), planSpecOf(ev));
-                        out.put(id, r);
+                        r = new Review(id, kindOf(ev), ev.str("model"), Path.of(ev.str("project")), List.of(), ev.str("title"),
+                                Path.of(ev.str("runDir")), Optional.empty(), new ArrayList<>());
                     }
-                    if (ev.str("addDirs") != null && !ev.str("addDirs").equals(r.addDirs())) {
-                        r = r.withAddDirs(ev.str("addDirs"));
-                        out.put(id, r);
-                    }
+                    var dirs = addDirsOf(ev);
+                    if (dirs.isPresent()) r = r.withAddDirs(dirs.get());
                     var mode = Optional.ofNullable(ev.str("ide")).map(Ide::parse);
-                    if (mode.isPresent() && mode.get() != r.ide()) {
-                        r = r.withIde(mode.get());
-                        out.put(id, r);
-                    }
-                    r.turns().add(new Turn(n, ev.str("ts"), null, null, (long) ev.num("pid"), ev.str("pidStart"), ev.str("log"),
-                            Optional.ofNullable(ev.str("thinking")).orElse(r.thinking())));
+                    if (mode.isPresent() && r.kind() instanceof Kind.Agent a) r = r.withKind(a.withIde(mode.get()));
+                    r.turns().add(new Turn(n, Instant.parse(ev.str("ts")), new Turn.State.Running(), (long) ev.num("pid"),
+                            Optional.ofNullable(ev.str("pidStart")).map(Instant::parse), Path.of(ev.str("log")),
+                            Optional.ofNullable(ev.str("thinking")).flatMap(Effort::of)));
+                    out.put(id, r);
                 }
                 case "end" -> {
                     var r = out.get(id);
                     if (r == null) continue;
-                    r.turns().replaceAll(t -> t.n() == n
-                            ? new Turn(n, t.started(), ev.str("ts"), (int) ev.num("exit"), t.pid(), t.pidStart(), t.log(), t.thinking()) : t);
-                    if (ev.str("session") != null && r.session() == null) {
+                    r.turns().replaceAll(t -> t.n() == n ? t.ended(Instant.parse(ev.str("ts")), (int) ev.num("exit")) : t);
+                    if (ev.str("session") != null && r.session().isEmpty()) {
                         out.put(id, r.withSession(ev.str("session")));
                     }
                 }
@@ -76,6 +69,38 @@ final class Reviews {
             }
         }
         return out;
+    }
+
+    /// The kind of a session from its turn-1 start event; `ide` there is the mode the session started with.
+    static Kind kindOf(Json.Obj ev) {
+        var kind = Optional.ofNullable(ev.str("kind")).orElse("review");
+        if (kind.equals("chore")) return new Kind.Chore();
+        var name = ev.str("harness");
+        if (name == null) throw new UserError("the start event of " + ev.str("id") + " in " + REVIEWS + " names no harness");
+        var harness = SessionHarness.named(name);
+        var ide = Optional.ofNullable(ev.str("ide")).map(Ide::parse).orElse(Ide.AUTO);
+        return switch (kind) {
+            case "impl" -> new Kind.Impl(harness, ide);
+            case "plan" -> new Kind.Plan(harness, ide, planSpecOf(ev));
+            default -> new Kind.Review(harness, ide);
+        };
+    }
+
+    /// The plan options of a plan session, read back from its turn-1 start event.
+    static PlanSpec planSpecOf(Json.Obj ev) {
+        if (ev.str("plan") == null) throw new UserError("the plan session " + ev.str("id") + " in " + REVIEWS + " names no plan file");
+        var loop = !(ev.get("loop") instanceof Json.Bool(boolean value)) || value;
+        return new PlanSpec(Path.of(ev.str("plan")), loop, (int) ev.num("maxRounds"));
+    }
+
+    /// `addDirs` of a start event: a JSON array, or a comma-separated string in events written before 2026-10-25. Empty when the event has none.
+    static Optional<List<Path>> addDirsOf(Json.Obj ev) {
+        return switch (ev.get("addDirs")) {
+            case Json.Arr(List<Json> items) -> Optional.of(items.stream()
+                    .flatMap(i -> i instanceof Json.Str(var p) ? java.util.stream.Stream.of(Path.of(p)) : java.util.stream.Stream.empty()).toList());
+            case Json.Str(var s) -> Optional.of(s.isEmpty() ? List.of() : java.util.Arrays.stream(s.split(",")).map(Path::of).toList());
+            case null, default -> Optional.empty();
+        };
     }
 
     static Review find(String id) throws IOException {

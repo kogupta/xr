@@ -25,6 +25,35 @@ final class IntelliJ {
         return template("../../servers/IdeaFacade4J/bin/idea-facade4j").normalize();
     }
 
+    /// The facade tools a read-only session may call. Sessions that edit also get [#EDIT_TOOLS].
+    static final List<String> READ_TOOLS = List.of("find", "symbol", "read_batch", "diagnostics", "test", "project_outline",
+            "structural_search", "search_text", "idea_facade_status");
+    static final List<String> EDIT_TOOLS = List.of("refactor", "edit");
+
+    static List<String> facadeTools(boolean edits) {
+        if (!edits) return READ_TOOLS;
+        var all = new java.util.ArrayList<>(READ_TOOLS);
+        all.addAll(EDIT_TOOLS);
+        return List.copyOf(all);
+    }
+
+    /// The idea-facade4j entry of a .mcp.json: what a harness without .mcp.json support (codex) launches.
+    record Server(String command, List<String> args, Map<String, String> env) {}
+
+    static Server facadeServer(Path mcpJson) throws IOException {
+        if (Json.parse(Files.readString(mcpJson)) instanceof Json.Obj root && root.get("mcpServers") instanceof Json.Obj servers
+                && servers.get("idea-facade4j") instanceof Json.Obj s && s.str("command") != null) {
+            var args = s.get("args") instanceof Json.Arr(List<Json> items)
+                    ? items.stream().map(i -> i instanceof Json.Str(var v) ? v : Json.render(i)).toList() : List.<String>of();
+            var env = new java.util.LinkedHashMap<String, String>();
+            if (s.get("env") instanceof Json.Obj(Map<String, Json> fields)) {
+                fields.forEach((k, v) -> env.put(k, v instanceof Json.Str(var t) ? t : Json.render(v)));
+            }
+            return new Server(s.str("command"), args, env);
+        }
+        throw new UserError(mcpJson + " has no idea-facade4j entry with a command");
+    }
+
     /// The env a facade process needs to reach IntelliJ.
     static void facadeEnv(Map<String, String> env) {
         env.put("IDEA_FACADE_INDEX_URL", INDEX_URL);

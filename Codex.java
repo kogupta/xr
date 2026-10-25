@@ -6,12 +6,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
-/// codex exec in JSON mode: read-only for reviews, workspace-write for impl. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. Codex runs without IDE tools.
-record Codex() implements Harness {
+/// codex exec in JSON mode: read-only for reviews and plans, workspace-write for impl. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. IDE tools come from `-c mcp_servers` overrides, since codex runs with --ignore-user-config; codex has no `--ide strict`, because its shell is the only way it reads files.
+record Codex() implements SessionHarness {
     public String name() {
         return "codex";
     }
@@ -36,36 +38,53 @@ record Codex() implements Harness {
         return new ModelCatalog(List.copyOf(models));
     }
 
-    public boolean supportsIde() {
-        return false;
-    }
-
-    public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
-            throws IOException {
-        var sandbox = review.kind().equals("impl") ? "workspace-write" : "read-only";
-        var last = runDir.resolve("turn-" + n + "-last.md").toString();
-        var effort = "model_reasoning_effort=\"" + thinking + "\"";
-        var schema = review.kind().equals("plan")
-                ? List.of("--output-schema", template("plan-verdict.schema.json").toAbsolutePath().toString())
-                : List.<String>of();
-        if (review.session() == null) {
-            var prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + message;
-            var cmd = new ArrayList<>(List.of("codex", "exec", "--json", "-s", sandbox, "-C", review.project(),
-                    "--ignore-user-config", "--skip-git-repo-check", "-o", last, "-m", review.model(), "-c", effort));
-            cmd.addAll(schema);
+    public List<String> command(TurnSpec.Agent turn) throws IOException {
+        var review = turn.review();
+        var runDir = turn.runDir();
+        var sandbox = turn.kind().edits() ? "workspace-write" : "read-only";
+        var last = runDir.resolve("turn-" + turn.n() + "-last.md").toString();
+        var config = new ArrayList<>(List.of("-c", "model_reasoning_effort=\"" + turn.thinking().key() + "\""));
+        if (turn.nav().ide()) config.addAll(facade(review.project(), turn.kind().edits()));
+        if (turn.kind() instanceof Kind.Plan) {
+            config.addAll(List.of("--output-schema", template("plan-verdict.schema.json").toAbsolutePath().toString()));
+        }
+        if (review.session().isEmpty()) {
+            var prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + turn.message();
+            var cmd = new ArrayList<>(List.of("codex", "exec", "--json", "-s", sandbox, "-C", review.project().toString(),
+                    "--ignore-user-config", "--skip-git-repo-check", "-o", last, "-m", review.model()));
+            cmd.addAll(config);
             cmd.add(prompt);
             return cmd;
         }
         // resume has no -s and no -C: the sandbox is a config override, and the process directory is the project
-        var cmd = new ArrayList<>(List.of("codex", "exec", "resume", review.session(), "--json",
+        var cmd = new ArrayList<>(List.of("codex", "exec", "resume", review.session().get(), "--json",
                 "-c", "sandbox_mode=\"" + sandbox + "\"", "--ignore-user-config", "--skip-git-repo-check", "-o", last,
-                "-m", review.model(), "-c", effort));
-        cmd.addAll(schema);
-        cmd.add(message);
+                "-m", review.model()));
+        cmd.addAll(config);
+        cmd.add(turn.message());
         return cmd;
     }
 
-    public void env(Map<String, String> env, boolean ide) {
+    /// `-c` overrides that register the project's idea-facade4j server for this run only, limited to the facade tools the session may call.
+    static List<String> facade(Path project, boolean edits) throws IOException {
+        var server = IntelliJ.facadeServer(facadeConfig(project).orElseThrow());
+        var env = new LinkedHashMap<>(server.env());
+        IntelliJ.facadeEnv(env);
+        var key = "mcp_servers.idea-facade4j.";
+        return List.of("-c", key + "command=" + Json.quote(server.command()),
+                "-c", key + "args=" + toml(server.args()),
+                "-c", key + "env=" + env.entrySet().stream().map(e -> Json.quote(e.getKey()) + "=" + Json.quote(e.getValue()))
+                        .collect(Collectors.joining(",", "{", "}")),
+                "-c", key + "startup_timeout_sec=30", // the facade's cold start is longer than codex's default
+                "-c", key + "enabled_tools=" + toml(IntelliJ.facadeTools(edits)));
+    }
+
+    /// A TOML array of strings. TOML basic strings take JSON's escapes.
+    static String toml(List<String> items) {
+        return items.stream().map(Json::quote).collect(Collectors.joining(",", "[", "]"));
+    }
+
+    public void env(Map<String, String> env, Ide.Nav nav) {
     }
 
     /// The thread id from `thread.started`, the last agent message, and the command and MCP calls (labelled like omp's).

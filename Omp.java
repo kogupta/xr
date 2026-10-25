@@ -7,7 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-record Omp() implements Harness {
+/// omp in print mode with JSON events. Its IDE tools come from the project's .mcp.json; with `--ide strict` the turn runs without bash, grep and glob, so the facade is its only search.
+record Omp() implements SessionHarness {
     public String name() {
         return "omp";
     }
@@ -16,33 +17,31 @@ record Omp() implements Harness {
         return ModelCatalog.load();
     }
 
-    public boolean supportsIde() {
-        return true;
-    }
-
-    public List<String> command(Review review, int n, Path runDir, String message, String thinking, String maxTime, boolean ide)
-            throws IOException {
+    public List<String> command(TurnSpec.Agent turn) throws IOException {
+        var review = turn.review();
+        var runDir = turn.runDir();
         var cmd = new ArrayList<>(List.of("omp", "-p", "--mode", "json",
-                "--model", review.model(), "--thinking", thinking,
+                "--model", review.model(), "--thinking", turn.thinking().key(),
                 "--config", runDir.resolve("overlay.yml").toString(),
                 "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
-                "--max-time", maxTime));
-        for (var d : review.addDirs().isEmpty() ? new String[0] : review.addDirs().split(",")) {
-            cmd.addAll(List.of("--add-dir", d));
+                "--max-time", turn.maxTimeArg()));
+        if (turn.nav() == Ide.Nav.IDE_ONLY) {
+            cmd.add("--tools=" + (turn.kind().edits() ? "read,edit,write" : "read"));
+        }
+        for (var d : review.addDirs()) {
+            cmd.addAll(List.of("--add-dir", d.toString()));
         }
         // Each run keeps its omp session in its own directory: in print mode omp otherwise continues the newest session for the working directory, so a new review or impl run landed inside the previous run's conversation (seen 2026-10-01).
         var sessions = runDir.resolve("sessions");
         Files.createDirectories(sessions);
         cmd.addAll(List.of("--session-dir", sessions.toString()));
-        if (review.session() != null) {
-            cmd.addAll(List.of("--resume", review.session()));
-        }
-        cmd.add(message);
+        review.session().ifPresent(s -> cmd.addAll(List.of("--resume", s)));
+        cmd.add(turn.message());
         return cmd;
     }
 
-    public void env(Map<String, String> env, boolean ide) {
-        if (ide) {
+    public void env(Map<String, String> env, Ide.Nav nav) {
+        if (nav.ide()) {
             IntelliJ.facadeEnv(env);
         }
     }

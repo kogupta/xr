@@ -1,43 +1,30 @@
 package xr;
 
-import static xr.Xr.*;
-
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
-/// A review or an implementation session (`kind`): one harness session, many turns.
-record Review(String id, String kind, String harnessName, String model, String thinking, String project, String addDirs, Ide ide,
-              String title, String runDir, String session, List<Turn> turns, PlanSpec plan) {
-    Review(String id, String kind, String harnessName, String model, String thinking, String project, String addDirs, Ide ide,
-           String title, String runDir, String session, List<Turn> turns) {
-        this(id, kind, harnessName, model, thinking, project, addDirs, ide, title, runDir, session, turns, null);
-    }
-
+/// One session and its turns: a review, impl or plan session in omp, codex or claude, or a chore in agy. `session` is the harness's session id, known after the first turn ends.
+record Review(String id, Kind kind, String model, Path project, List<Path> addDirs, String title, Path runDir, Optional<String> session,
+              List<Turn> turns) {
     boolean running() {
-        return !turns.isEmpty() && turns.getLast().state().equals("running");
+        return !turns.isEmpty() && turns.getLast().status() == Turn.Status.RUNNING;
     }
 
-    String defaultMaxTime() {
-        return switch (kind) {
-            case "impl" -> DEFAULT_IMPL_MAX_TIME;
-            case "chore" -> DEFAULT_CHORE_MAX_TIME;
-            default -> DEFAULT_MAX_TIME;
-        };
-    }
-
-    /// The CLI that runs this session, as named in state.
+    /// The CLI that runs this session.
     Harness harness() {
-        return Harness.named(harnessName);
+        return kind.harness();
     }
 
-    Review withAddDirs(String dirs) {
-        return new Review(id, kind, harnessName, model, thinking, project, dirs, ide, title, runDir, session, turns, plan);
+    Review withKind(Kind k) {
+        return new Review(id, k, model, project, addDirs, title, runDir, session, turns);
     }
 
-    Review withIde(Ide mode) {
-        return new Review(id, kind, harnessName, model, thinking, project, addDirs, mode, title, runDir, session, turns, plan);
+    Review withAddDirs(List<Path> dirs) {
+        return new Review(id, kind, model, project, List.copyOf(dirs), title, runDir, session, turns);
     }
 
     Review withSession(String s) {
-        return new Review(id, kind, harnessName, model, thinking, project, addDirs, ide, title, runDir, s, turns, plan);
+        return new Review(id, kind, model, project, addDirs, title, runDir, Optional.of(s), turns);
     }
 }

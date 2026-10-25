@@ -46,12 +46,12 @@ sealed interface PlanVerdict {
         };
     }
 
-    /// The exit code of a verdict: 0 AGREE, 3 REVISE, 4 BLOCKED (malformed is 5 and round limit is 6, see planRound).
-    static int exitCode(PlanVerdict v) {
+    /// The exit code of a verdict (malformed and the round limit have their own, see planRound).
+    static ExitCode exitCode(PlanVerdict v) {
         return switch (v) {
-            case Agree a -> 0;
-            case Revise r -> 3;
-            case Blocked b -> 4;
+            case Agree a -> ExitCode.OK;
+            case Revise r -> ExitCode.REVISE;
+            case Blocked b -> ExitCode.BLOCKED;
         };
     }
 
@@ -113,12 +113,12 @@ sealed interface PlanVerdict {
         var ids = new java.util.HashSet<String>();
         for (var item : items) {
             if (!(item instanceof Json.Obj f)) throw malformed("a finding is not an object");
-            var finding = new Finding(field(f, "id"), field(f, "severity"), field(f, "claim"), field(f, "evidence"),
-                    field(f, "required_change"));
-            if (finding.id().isBlank()) throw malformed("a finding has an empty id");
-            if (!List.of("blocking", "major", "minor").contains(finding.severity())) {
-                throw malformed("finding " + finding.id() + " has unknown severity '" + finding.severity() + "'");
-            }
+            var id = field(f, "id");
+            if (id.isBlank()) throw malformed("a finding has an empty id");
+            var severity = field(f, "severity");
+            var finding = new Finding(id, Finding.Severity.of(severity)
+                    .orElseThrow(() -> malformed("finding " + id + " has unknown severity '" + severity + "'")),
+                    field(f, "claim"), field(f, "evidence"), field(f, "required_change"));
             if (!ids.add(finding.id())) throw malformed("duplicate finding id " + finding.id());
             out.add(finding);
         }

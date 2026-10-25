@@ -6,12 +6,12 @@ import java.nio.file.Path;
 // ---------------------------------------------------------------- plan reviews
 
 /// `xr plan` options: the plan file the reviewer reads (absolute), whether a REVISE starts another round, and the round limit.
-record PlanSpec(String path, boolean loop, int maxRounds) {
+record PlanSpec(Path path, boolean loop, int maxRounds) {
     static PlanSpec parse(Flags f) {
         var plan = Path.of(f.required("plan", "absolute path of the plan file to review")).toAbsolutePath().normalize();
         if (!Files.isRegularFile(plan)) throw new UserError("--plan must be an existing file: " + plan);
         var rounds = f.get("max-rounds").map(PlanSpec::rounds).orElse(5);
-        return new PlanSpec(plan.toString(), f.get("no-loop").isEmpty(), rounds);
+        return new PlanSpec(plan, f.get("no-loop").isEmpty(), rounds);
     }
 
     static int rounds(String value) {

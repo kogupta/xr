@@ -4,8 +4,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 /// The verdict a plan reviewer ends its answer with (nudge-plan.md, plan-verdict.schema.json). Text that does not parse into one of these is malformed and is never read as AGREE.
-sealed interface PlanVerdict permits Agree, Revise, Blocked {
+sealed interface PlanVerdict {
     String summary();
+
+    record Agree(String summary) implements PlanVerdict {}
+
+    /// `findings` is never empty.
+    record Revise(String summary, List<Finding> findings) implements PlanVerdict {}
+
+    /// `findings` is never empty.
+    record Blocked(String summary, List<Finding> findings) implements PlanVerdict {}
 
     /// The whole text when it is one JSON object, else the last fenced json block of it.
     static PlanVerdict parse(String text) {
@@ -100,10 +108,10 @@ sealed interface PlanVerdict permits Agree, Revise, Blocked {
     }
 
     private static List<Finding> findings(Json.Obj obj) {
-        if (!(obj.get("findings") instanceof Json.Arr arr)) throw malformed("field 'findings' is missing or not an array");
+        if (!(obj.get("findings") instanceof Json.Arr(List<Json> items))) throw malformed("field 'findings' is missing or not an array");
         var out = new ArrayList<Finding>();
         var ids = new java.util.HashSet<String>();
-        for (var item : arr.items()) {
+        for (var item : items) {
             if (!(item instanceof Json.Obj f)) throw malformed("a finding is not an object");
             var finding = new Finding(field(f, "id"), field(f, "severity"), field(f, "claim"), field(f, "evidence"),
                     field(f, "required_change"));

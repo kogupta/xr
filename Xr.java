@@ -753,7 +753,7 @@ public final class Xr {
         ev.put("planSha256", planSha);
         Reviews.append(ev);
         System.out.println("verdict: " + PlanVerdict.label(verdict));
-        if (!(verdict instanceof Revise) || !plan.loop()) return PlanVerdict.exitCode(verdict);
+        if (!(verdict instanceof PlanVerdict.Revise) || !plan.loop()) return PlanVerdict.exitCode(verdict);
         var open = PlanVerdict.findingsOf(verdict).stream().map(Finding::id).toList();
         System.out.println("round " + n + "/" + plan.maxRounds() + "  open: " + String.join(",", open));
         if (n >= plan.maxRounds()) {

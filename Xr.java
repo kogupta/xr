@@ -52,7 +52,7 @@ public final class Xr {
         var rest = List.of(args).subList(1, args.length);
         try {
             switch (args[0]) {
-                case "models" -> models(Flags.parse(rest, "harness"));
+                case "models" -> models(Flags.parse(rest, "harness", "refresh"));
                 case "preflight" -> preflight(Flags.parse(rest, "project"));
                 case "facade" -> System.exit(facade(Flags.parse(rest, "project")));
                 case "start" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), "review"));
@@ -60,7 +60,7 @@ public final class Xr {
                 case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan", "no-loop", "max-rounds"), "plan"));
                 case "chore" -> System.exit(chore(Flags.parse(rest, "model", "project", "title", "max-time")));
                 case "agy-models" -> {
-                    Flags.parse(rest);
+                    if (Flags.parse(rest, "refresh").get("refresh").isPresent()) ModelCache.expire("agy");
                     AgyModels.load().forEach(System.out::println);
                 }
                 case "ask" -> System.exit(ask(Flags.parse(rest, "thinking", "add-dir", "max-time", "ide")));
@@ -89,7 +89,8 @@ public final class Xr {
     static void usage() {
         System.err.println("""
                 usage:
-                  xr models [--harness omp|codex|claude]     model list with thinking levels (omp: live; codex: ~/.codex cache; claude: fixed)
+                  xr models [--harness omp|codex|claude] [--refresh]   model list with thinking levels (omp: cached 7 days;
+                                             codex: ~/.codex cache; claude: fixed); --refresh reloads the omp list
                   xr start --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
                            [--ide auto|require|off]  auto (default): IDE tools when the project's .mcp.json has an
@@ -111,7 +112,7 @@ public final class Xr {
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
                            checks: HEAD and branch unchanged, only listed files changed, acceptance exits 0 (exit 1 if not)
-                  xr agy-models                              live agy model list
+                  xr agy-models [--refresh]                  agy model list, cached 7 days; --refresh reloads it
                   xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|off]
                                              (--thinking changes effort for this and later turns; same model;
@@ -128,11 +129,12 @@ public final class Xr {
 
     static void models(Flags f) throws IOException, InterruptedException {
         var name = f.get("harness").orElse("omp");
+        if (f.get("refresh").isPresent()) ModelCache.expire(name);
         var catalog = Harness.named(name).catalog();
         if (catalog.models().isEmpty()) {
             throw new UserError("`" + name + " models` returned no models; run `" + name + " login` first");
         }
-        catalog.models().forEach(m -> IO.println(m.id() + "  thinking: " + String.join(",", m.thinking())));
+        catalog.models().forEach(m -> IO.println(m.id() + "  thinking: " + String.join(",", m.thinking().stream().map(Effort::key).toList())));
     }
 
     /// `kind` is "review" (read-only by instruction, nudge.md), "impl" (may edit, never commits, nudge-impl.md) or "plan" (read-only, ends with a verdict; see [#planRound]).
@@ -151,7 +153,7 @@ public final class Xr {
         var maxTime = f.get("max-time").orElse(kind.equals("impl") ? DEFAULT_IMPL_MAX_TIME : DEFAULT_MAX_TIME);
         maxTime(maxTime);
         if (harness instanceof Omp) checkOmpFlags();
-        var resolved = harness.catalog().resolve(model, thinking);
+        var resolved = harness.resolve(model, Effort.parse(thinking));
         var mode = requestedIde(f, Ide.AUTO);
         var ide = ideFor(harness, mode, project);
         var brief = readArg(f.positional().getFirst(), true);
@@ -177,7 +179,7 @@ public final class Xr {
         }
         var maxTime = f.get("max-time").orElse(DEFAULT_CHORE_MAX_TIME);
         maxTime(maxTime);
-        if (!AgyModels.load().contains(model)) {
+        if (!AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
         }
         var brief = readArg(f.positional().getFirst(), true);
@@ -286,7 +288,7 @@ public final class Xr {
         if (f.get("thinking").isPresent()) {
             if (review.harness() instanceof Omp) checkOmpFlags();
             thinking = f.get("thinking").get();
-            review.harness().catalog().resolve(review.model(), thinking);
+            review.harness().resolve(review.model(), Effort.parse(thinking));
         }
         if (f.get("ide").isPresent() && review.kind().equals("chore")) {
             throw new UserError("a chore has no --ide: it runs in agy without IDE tools");

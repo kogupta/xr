@@ -18,7 +18,7 @@ record Claude() implements Harness {
             "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git restore:*)");
     static final List<String> IDE_READ_ONLY = List.of("find", "symbol", "read_batch", "diagnostics", "test", "project_outline",
             "structural_search", "search_text", "idea_facade_status");
-    static final List<String> LEVELS = List.of("low", "medium", "high", "xhigh", "max");
+    static final List<Effort> LEVELS = List.of(Effort.LOW, Effort.MEDIUM, Effort.HIGH, Effort.XHIGH, Effort.MAX);
 
     public String name() {
         return "claude";

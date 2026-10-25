@@ -24,10 +24,10 @@ record Codex() implements Harness {
         if (Json.parse(Files.readString(file)) instanceof Json.Obj root && root.get("models") instanceof Json.Arr list) {
             for (var item : list.items()) {
                 if (!(item instanceof Json.Obj m) || m.str("slug") == null || !"list".equals(m.str("visibility"))) continue;
-                var levels = new ArrayList<String>();
+                var levels = new ArrayList<Effort>();
                 if (m.get("supported_reasoning_levels") instanceof Json.Arr arr) {
                     for (var level : arr.items()) {
-                        if (level instanceof Json.Obj o && o.str("effort") != null) levels.add(o.str("effort"));
+                        if (level instanceof Json.Obj o && o.str("effort") != null) Effort.of(o.str("effort")).ifPresent(levels::add);
                     }
                 }
                 models.add(new Model(m.str("slug"), List.copyOf(levels)));

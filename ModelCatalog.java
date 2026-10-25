@@ -9,6 +9,10 @@ import java.util.stream.Collectors;
 
 record ModelCatalog(List<Model> models) {
     static ModelCatalog load() throws IOException, InterruptedException {
+        return new ModelCatalog(ModelCache.models("omp", ModelCatalog::live));
+    }
+
+    private static List<Model> live() throws IOException, InterruptedException {
         // omp colours its table even when piped; strip ANSI SGR codes before parsing
         var out = exec(List.of("omp", "models")).replaceAll("\u001B\\[[0-9;]*m", "");
         var models = new ArrayList<Model>();
@@ -22,15 +26,15 @@ record ModelCatalog(List<Model> models) {
                 if (cols.length < 5) continue;
                 var name = cols[1].strip();
                 if (name.isEmpty() || name.equals("model")) continue;
-                var levels = List.of(cols[4].strip().split(",")).stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
+                var levels = List.of(cols[4].strip().split(",")).stream().map(String::strip).flatMap(s -> Effort.of(s).stream()).toList();
                 models.add(new Model(provider + "/" + name, levels));
             }
         }
-        return new ModelCatalog(List.copyOf(models));
+        return List.copyOf(models);
     }
 
     /// Exact provider/id, or a bare id when it is unique; anything else lists valid choices.
-    Model resolve(String requested, String thinking) {
+    Model resolve(String requested, Effort thinking) {
         var matches = models.stream()
                 .filter(m -> m.id().equals(requested) || m.id().endsWith("/" + requested))
                 .toList();
@@ -40,7 +44,8 @@ record ModelCatalog(List<Model> models) {
         }
         var model = matches.getFirst();
         if (!model.thinking().contains(thinking)) {
-            throw new UserError("thinking '" + thinking + "' not supported by " + model.id() + "; valid: " + String.join(",", model.thinking()));
+            throw new UserError("thinking '" + thinking.key() + "' not supported by " + model.id() + "; valid: "
+                    + model.thinking().stream().map(Effort::key).collect(Collectors.joining(",")));
         }
         return model;
     }

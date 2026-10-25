@@ -10,8 +10,9 @@ import java.util.List;
 /// `agy models` prints `<id>\t<label>` lines after a "Fetching…" banner.
 final class AgyModels {
     static List<String> load() throws IOException, InterruptedException {
-        var models = exec(List.of("agy", "models")).lines()
-                .filter(l -> l.contains("\t")).map(l -> l.substring(0, l.indexOf('\t')).strip()).toList();
+        var models = ModelCache.models("agy", () -> exec(List.of("agy", "models")).lines()
+                .filter(l -> l.contains("\t")).map(l -> new Model(l.substring(0, l.indexOf('\t')).strip(), List.of())).toList())
+                .stream().map(Model::id).toList();
         if (models.isEmpty()) throw new UserError("`agy models` listed no models; is agy logged in?");
         return models;
     }

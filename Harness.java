@@ -27,6 +27,16 @@ sealed interface Harness permits Omp, Agy, Codex, Claude {
     /// the models this harness runs, with the thinking levels each accepts
     ModelCatalog catalog() throws IOException, InterruptedException;
 
+    /// The model a launch asks for, checked against [#catalog]. A miss on a cached catalog reloads it once, so a model released since the last refresh resolves.
+    default Model resolve(String model, Effort thinking) throws IOException, InterruptedException {
+        try {
+            return catalog().resolve(model, thinking);
+        } catch (UserError miss) {
+            if (!ModelCache.expire(name())) throw miss;
+            return catalog().resolve(model, thinking);
+        }
+    }
+
     /// whether `--ide` can give a turn IDE tools
     boolean supportsIde();
 

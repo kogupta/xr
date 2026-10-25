@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /// claude -p in stream-json. Every turn carries the same settings: hooks, plugins and the output style are off, and only the project's settings load. A review reads the repo and runs read-only git; impl may edit and runs the brief's `## Build` command. Deny rules win over the project's allow rules, so git writes and file edits stay blocked.
 record Claude() implements Harness {
@@ -26,7 +27,7 @@ record Claude() implements Harness {
 
     /// The aliases `claude --model` takes, each with the levels `claude --effort` takes.
     public ModelCatalog catalog() {
-        return new ModelCatalog(List.of("opus", "sonnet", "haiku", "fable").stream().map(id -> new Model(id, LEVELS)).toList());
+        return new ModelCatalog(Stream.of("opus", "sonnet", "haiku", "fable").map(id -> new Model(id, LEVELS)).toList());
     }
 
     public boolean supportsIde() {
@@ -91,8 +92,8 @@ record Claude() implements Harness {
             if (ev.str("session_id") != null) session = ev.str("session_id");
             switch (Optional.ofNullable(ev.str("type")).orElse("")) {
                 case "assistant" -> {
-                    if (ev.get("message") instanceof Json.Obj msg && msg.get("content") instanceof Json.Arr parts) {
-                        for (var part : parts.items()) {
+                    if (ev.get("message") instanceof Json.Obj msg && msg.get("content") instanceof Json.Arr(List<Json> parts)) {
+                        for (var part : parts) {
                             if (!(part instanceof Json.Obj block)) continue;
                             switch (Optional.ofNullable(block.str("type")).orElse("")) {
                                 case "text" -> {

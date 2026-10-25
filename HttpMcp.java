@@ -2,6 +2,7 @@ package xr;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -42,8 +43,8 @@ record HttpMcp(java.net.http.HttpClient client, java.net.URI uri, String session
         if (!(obj.get("result") instanceof Json.Obj r)) {
             throw new UserError(label + " sent a malformed reply to " + tool);
         }
-        var text = r.get("content") instanceof Json.Arr parts
-                ? parts.items().stream().filter(p -> p instanceof Json.Obj).map(p -> ((Json.Obj) p).str("text"))
+        var text = r.get("content") instanceof Json.Arr(List<Json> parts)
+                ? parts.stream().filter(p -> p instanceof Json.Obj).map(p -> ((Json.Obj) p).str("text"))
                 .filter(java.util.Objects::nonNull).collect(Collectors.joining("\n"))
                 : "";
         return new ToolResult(r.get("isError") instanceof Json.Bool(var b) && b, text);

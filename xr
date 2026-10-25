@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs xr from classes compiled once per source version: about 80 ms a call, where `java Xr.java` compiles on every call (about 2.3 s).
 XR_HOME="$(dirname "$(readlink -f "$0")")"
 export XR_HOME

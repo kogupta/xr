@@ -21,12 +21,12 @@ record Codex() implements Harness {
         var file = HOME.resolve(".codex/models_cache.json");
         if (!Files.isRegularFile(file)) throw new UserError("no " + file + "; run codex once so it writes its model list");
         var models = new ArrayList<Model>();
-        if (Json.parse(Files.readString(file)) instanceof Json.Obj root && root.get("models") instanceof Json.Arr list) {
-            for (var item : list.items()) {
+        if (Json.parse(Files.readString(file)) instanceof Json.Obj root && root.get("models") instanceof Json.Arr(List<Json> list)) {
+            for (var item : list) {
                 if (!(item instanceof Json.Obj m) || m.str("slug") == null || !"list".equals(m.str("visibility"))) continue;
                 var levels = new ArrayList<Effort>();
-                if (m.get("supported_reasoning_levels") instanceof Json.Arr arr) {
-                    for (var level : arr.items()) {
+                if (m.get("supported_reasoning_levels") instanceof Json.Arr(List<Json> items)) {
+                    for (var level : items) {
                         if (level instanceof Json.Obj o && o.str("effort") != null) Effort.of(o.str("effort")).ifPresent(levels::add);
                     }
                 }

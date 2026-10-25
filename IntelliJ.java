@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -53,9 +54,9 @@ final class IntelliJ {
             if (detail != null) {
                 Optional.ofNullable(detail.str("message")).ifPresent(m -> msg.append("\n  ").append(m));
                 Optional.ofNullable(detail.str("hint")).ifPresent(h -> msg.append("\n  hint: ").append(h));
-                if (detail.get("available_projects") instanceof Json.Arr open) {
+                if (detail.get("available_projects") instanceof Json.Arr(List<Json> open)) {
                     msg.append("\n  open in IntelliJ (pass one of these, or a module path inside one):");
-                    open.items().forEach(p -> {
+                    open.forEach(p -> {
                         if (p instanceof Json.Obj po) msg.append("\n    ").append(po.str("path"));
                     });
                 }
@@ -115,7 +116,7 @@ final class IntelliJ {
             if (reply == null) {
                 throw new UserError(facadeCrash(tail(err)));
             }
-            if (!(reply.get("result") instanceof Json.Obj r) || !(r.get("tools") instanceof Json.Arr tools) || tools.items().isEmpty()) {
+            if (!(reply.get("result") instanceof Json.Obj r) || !(r.get("tools") instanceof Json.Arr(List<Json> tools)) || tools.isEmpty()) {
                 throw new UserError("IdeaFacade4J returned no tools");
             }
         } finally {

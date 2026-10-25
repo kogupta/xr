@@ -75,8 +75,8 @@ final class EventLog {
     }
 
     static String assistantText(Json.Obj msg) {
-        if (!(msg.get("content") instanceof Json.Arr parts)) return "";
-        return parts.items().stream()
+        if (!(msg.get("content") instanceof Json.Arr(List<Json> parts))) return "";
+        return parts.stream()
                 .filter(p -> p instanceof Json.Obj o && "text".equals(o.str("type")))
                 .map(p -> ((Json.Obj) p).str("text"))
                 .collect(Collectors.joining("\n"));

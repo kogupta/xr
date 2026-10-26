@@ -8,7 +8,7 @@ xr drives one omp reviewer session, or one agy chore, from one-shot shell calls.
 ln -sf ~/depot/personal/local-ai-tools/tools/xr/xr ~/.local/bin/xr
 ```
 
-The wrapper sets `XR_HOME` to this directory, compiles the sources once per source version into `${XDG_CACHE_HOME:-~/.cache}/xr`, and runs `xr.Xr` from there. The nudge templates are read from `XR_HOME`, so `start`, `impl` and `chore` fail with an error that names `XR_HOME` when it is unset.
+The wrapper sets `XR_HOME` to this directory, compiles `src/main/java` once per source version into `${XDG_CACHE_HOME:-~/.cache}/xr`, copies `src/main/resources` (the nudge templates and the plan verdict schema) next to the classes, and runs `xr.Xr` from there. xr reads the templates from the classpath. It uses `XR_HOME` only to find the IdeaFacade4J launcher, so IDE runs fail with an error that names `XR_HOME` when it is unset.
 
 ## State
 
@@ -30,7 +30,7 @@ Each resolution is `accepted`, `rejected` or `superseded`, and every line needs 
 
 Exit codes for `xr plan` and for `xr ask` on a plan session: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 6 REVISE at the round limit, 1 run failed, 2 usage.
 
-`xr verdict-check <file>` reads a saved final answer with the same rules and exits with the same codes. The cases under `fixtures/verdict` cover each one.
+`xr verdict-check <file>` reads a saved final answer with the same rules and exits with the same codes. The cases under `src/test/resources/fixtures/verdict` cover each one.
 
 ## IDE navigation
 

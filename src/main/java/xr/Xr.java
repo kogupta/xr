@@ -497,10 +497,10 @@ public final class Xr {
     static void writeRunConfig(Path runDir, Path project, Kind kind, boolean ide) throws IOException {
         // omp's default MCP startup window (250ms) is shorter than the facade's cold start.
         Files.writeString(runDir.resolve("overlay.yml"), "mcp:\n  startupTimeoutMs: 15000\n");
-        var template = template(kind.nudge());
+        var template = resource(kind.nudge());
         // A template marks where the IDE part goes with {{IDE}}; without IDE tools the marker is dropped.
-        var ideText = ide ? Files.readString(template("nudge-ide.md")).stripTrailing() : "";
-        var nudge = Files.readString(template).replace("{{IDE}}", ideText).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
+        var ideText = ide ? resource("nudge-ide.md").stripTrailing() : "";
+        var nudge = template.replace("{{IDE}}", ideText).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
         Files.writeString(runDir.resolve("nudge.md"), nudge.replace("{{PROJECT}}", project.toString()));
     }
 
@@ -574,13 +574,21 @@ public final class Xr {
         return xdg == null || xdg.isEmpty() ? HOME.resolve(".local/state") : Path.of(xdg);
     }
 
-    /// A nudge template in the xr home. The wrapper sets XR_HOME; it is read here, not in a static field, so that usage() still works without it.
-    public static Path template(String name) {
+    /// The xr home (tools/xr), where the wrapper lives. The wrapper sets XR_HOME; it is read here, not in a static field, so that usage() still works without it.
+    public static Path home() {
         var home = System.getenv("XR_HOME");
         if (home == null || home.isEmpty()) {
             throw new UserError("XR_HOME is not set; run xr through the xr wrapper (~/.local/bin/xr, see tools/xr/README.md)");
         }
-        return Path.of(home).resolve(name);
+        return Path.of(home);
+    }
+
+    /// A nudge template or schema from src/main/resources/xr, which the wrapper copies onto the classpath.
+    public static String resource(String name) throws IOException {
+        try (var in = Xr.class.getResourceAsStream(name)) {
+            if (in == null) throw new IllegalStateException("xr/" + name + " is not on the classpath; the wrapper copies src/main/resources there");
+            return new String(in.readAllBytes(), UTF_8);
+        }
     }
 
     /// `--project`: an existing absolute directory.

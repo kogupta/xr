@@ -61,7 +61,7 @@ public record Claude() implements SessionHarness {
                 "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
                 "--tools", String.join(",", tools)));
         if (turn.kind() instanceof Kind.Plan) {
-            cmd.addAll(List.of("--json-schema", Files.readString(template("plan-verdict.schema.json"))));
+            cmd.addAll(List.of("--json-schema", resource("plan-verdict.schema.json")));
         }
         if (turn.nav().ide()) {
             cmd.addAll(List.of("--mcp-config", facadeConfig(review.project()).orElseThrow().toString()));

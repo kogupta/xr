@@ -25,7 +25,7 @@ public final class IntelliJ {
     public static Path facade() {
         var env = System.getenv("XR_FACADE");
         if (env != null && !env.isEmpty()) return Path.of(env);
-        return template("../../servers/IdeaFacade4J/bin/idea-facade4j").normalize();
+        return home().resolve("../../servers/IdeaFacade4J/bin/idea-facade4j").normalize();
     }
 
     /// The facade tools a read-only session may call. Sessions that edit also get [#EDIT_TOOLS].

@@ -57,7 +57,9 @@ public record Codex() implements SessionHarness {
         var config = new ArrayList<>(List.of("-c", "model_reasoning_effort=\"" + turn.thinking().key() + "\""));
         if (turn.nav().ide()) config.addAll(facade(review.project(), turn.kind().edits()));
         if (turn.kind() instanceof Kind.Plan) {
-            config.addAll(List.of("--output-schema", template("plan-verdict.schema.json").toAbsolutePath().toString()));
+            // codex reads the schema from a file, so the classpath copy goes into the run directory
+            var schema = Files.writeString(runDir.resolve("plan-verdict.schema.json"), resource("plan-verdict.schema.json"));
+            config.addAll(List.of("--output-schema", schema.toString()));
         }
         if (review.session().isEmpty()) {
             var prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + turn.message();

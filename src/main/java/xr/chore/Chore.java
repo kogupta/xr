@@ -161,5 +161,5 @@ public record Chore(List<String> files, String acceptance) {
         return sha.length() > 10 ? sha.substring(0, 10) : sha;
     }
 
-    public static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
+    private static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
 }

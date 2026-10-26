@@ -13,7 +13,7 @@ public record Disposition(String id, Resolution resolution, String reason) {
             return name().toLowerCase(Locale.ROOT);
         }
 
-        public static Optional<Resolution> of(String key) {
+        static Optional<Resolution> of(String key) {
             return Arrays.stream(values()).filter(r -> r.key().equals(key)).findFirst();
         }
     }

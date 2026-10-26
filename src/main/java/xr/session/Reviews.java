@@ -115,9 +115,9 @@ public final class Reviews {
         return r;
     }
 
-    public static final Path STATE = stateHome().resolve("xr");
+    static final Path STATE = stateHome().resolve("xr");
 
-    public static final Path REVIEWS = STATE.resolve("reviews.jsonl");
+    private static final Path REVIEWS = STATE.resolve("reviews.jsonl");
 
     /// `$XDG_STATE_HOME`, or `~/.local/state` when it is unset or empty.
     static Path stateHome() {

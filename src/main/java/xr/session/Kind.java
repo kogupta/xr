@@ -3,7 +3,6 @@ package xr.session;
 import xr.harness.Agy;
 import xr.harness.Harness;
 import xr.harness.SessionHarness;
-import xr.Xr;
 import xr.ide.Ide;
 import xr.plan.PlanSpec;
 

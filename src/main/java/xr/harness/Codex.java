@@ -87,6 +87,8 @@ public record Codex() implements SessionHarness {
                 "-c", key + "env=" + env.entrySet().stream().map(e -> Json.quote(e.getKey()) + "=" + Json.quote(e.getValue()))
                         .collect(Collectors.joining(",", "{", "}")),
                 "-c", key + "startup_timeout_sec=30", // the facade's cold start is longer than codex's default
+                // codex exec runs with approval policy never, which rejects any MCP call that needs approval
+                "-c", key + "default_tools_approval_mode=\"approve\"",
                 "-c", key + "enabled_tools=" + toml(IntelliJ.facadeTools(edits)));
     }
 

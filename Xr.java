@@ -1,5 +1,20 @@
 package xr;
 
+import xr.chore.Chore;
+import xr.cli.ExitCode;
+import xr.cli.Flags;
+import xr.cli.UserError;
+import xr.harness.*;
+import xr.ide.Ide;
+import xr.ide.IntelliJ;
+import xr.json.Json;
+import xr.markdown.Markdown;
+import xr.model.Effort;
+import xr.model.ModelArg;
+import xr.model.ModelCache;
+import xr.plan.*;
+import xr.session.*;
+
 import java.io.File;
 import java.io.IOException;
 import java.lang.ProcessBuilder.Redirect;
@@ -25,12 +40,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /// Every launch requires an explicit, validated model and thinking level; nothing defaults. State is an append-only event log (${XDG_STATE_HOME:-~/.local/state}/xr/reviews.jsonl) plus one omp JSON event log per turn.
 public final class Xr {
 
-    static final Path HOME = Path.of(System.getProperty("user.home"));
-    static final Path STATE = stateHome().resolve("xr");
-    static final Path REVIEWS = STATE.resolve("reviews.jsonl");
+    public static final Path HOME = Path.of(System.getProperty("user.home"));
+    public static final Path STATE = stateHome().resolve("xr");
+    public static final Path REVIEWS = STATE.resolve("reviews.jsonl");
     /// The agy model for chores unless `--model` says otherwise (owner's choice, 2026-10-02).
     static final String DEFAULT_CHORE_MODEL = "gemini-3.8-flash-medium";
-    static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
+    public static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
     /// Extra time after a turn's `--max-time` before xr kills it: omp and agy stop themselves at max-time, codex and claude have no such flag. XR_KILL_GRACE_S (tests) replaces it.
     static final Duration KILL_GRACE = Optional.ofNullable(System.getenv("XR_KILL_GRACE_S")).map(s -> Duration.ofSeconds(Long.parseLong(s)))
             .orElse(Duration.ofMinutes(2));
@@ -539,7 +554,7 @@ public final class Xr {
     }
 
     /// The .mcp.json in the project, or in a parent up to and including the git top-level, that registers idea-facade4j.
-    static Optional<Path> facadeConfig(Path project) throws IOException {
+    public static Optional<Path> facadeConfig(Path project) throws IOException {
         for (var dir = project; dir != null; dir = dir.getParent()) {
             var mcp = dir.resolve(".mcp.json");
             if (Files.isRegularFile(mcp) && Json.tryParse(Files.readString(mcp)).orElse(null) instanceof Json.Obj o
@@ -560,7 +575,7 @@ public final class Xr {
     }
 
     /// A nudge template in the xr home. The wrapper sets XR_HOME; it is read here, not in a static field, so that usage() still works without it.
-    static Path template(String name) {
+    public static Path template(String name) {
         var home = System.getenv("XR_HOME");
         if (home == null || home.isEmpty()) {
             throw new UserError("XR_HOME is not set; run xr through the xr wrapper (~/.local/bin/xr, see tools/xr/README.md)");
@@ -780,7 +795,7 @@ public final class Xr {
     }
 
     /// Stdout and stderr of a short helper command (`omp models`, `git rev-parse`, ...). Its output goes to a file, so a hung command cannot block the read past [#EXEC_TIMEOUT].
-    static String exec(List<String> cmd) throws IOException, InterruptedException {
+    public static String exec(List<String> cmd) throws IOException, InterruptedException {
         File devNull = Path.of("/dev/null").toFile();
         var out = Files.createTempFile("xr-exec", ".out");
         var p = new ProcessBuilder(cmd)

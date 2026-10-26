@@ -1,0 +1,52 @@
+package xr.harness;
+
+import xr.ide.Ide;
+import xr.ide.IntelliJ;
+import xr.model.ModelCatalog;
+import xr.session.TurnSpec;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/// omp in print mode with JSON events. Its IDE tools come from the project's .mcp.json; with `--ide strict` the turn runs without bash, grep and glob, so the facade is its only search.
+public record Omp() implements SessionHarness {
+    public String name() {
+        return "omp";
+    }
+
+    public ModelCatalog catalog() throws IOException, InterruptedException {
+        return ModelCatalog.load();
+    }
+
+    public List<String> command(TurnSpec.Agent turn) throws IOException {
+        var review = turn.review();
+        var runDir = turn.runDir();
+        var cmd = new ArrayList<>(List.of("omp", "-p", "--mode", "json",
+                "--model", review.model(), "--thinking", turn.thinking().key(),
+                "--config", runDir.resolve("overlay.yml").toString(),
+                "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
+                "--max-time", turn.maxTimeArg()));
+        if (turn.nav() == Ide.Nav.IDE_ONLY) {
+            cmd.add("--tools=" + (turn.kind().edits() ? "read,edit,write" : "read"));
+        }
+        for (var d : review.addDirs()) {
+            cmd.addAll(List.of("--add-dir", d.toString()));
+        }
+        // Each run keeps its omp session in its own directory: in print mode omp otherwise continues the newest session for the working directory, so a new review or impl run landed inside the previous run's conversation (seen 2026-10-01).
+        var sessions = runDir.resolve("sessions");
+        Files.createDirectories(sessions);
+        cmd.addAll(List.of("--session-dir", sessions.toString()));
+        review.session().ifPresent(s -> cmd.addAll(List.of("--resume", s)));
+        cmd.add(turn.message());
+        return cmd;
+    }
+
+    public void env(Map<String, String> env, Ide.Nav nav) {
+        if (nav.ide()) {
+            IntelliJ.facadeEnv(env);
+        }
+    }
+}

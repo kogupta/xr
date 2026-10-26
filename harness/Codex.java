@@ -1,0 +1,128 @@
+package xr.harness;
+
+import xr.cli.UserError;
+import xr.ide.Ide;
+import xr.ide.IntelliJ;
+import xr.json.Json;
+import xr.model.Effort;
+import xr.model.Model;
+import xr.model.ModelCatalog;
+import xr.session.Kind;
+import xr.session.TurnResult;
+import xr.session.TurnSpec;
+
+import static xr.Xr.*;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+/// codex exec in JSON mode: read-only for reviews and plans, workspace-write for impl. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. IDE tools come from `-c mcp_servers` overrides, since codex runs with --ignore-user-config; codex has no `--ide strict`, because its shell is the only way it reads files.
+public record Codex() implements SessionHarness {
+    public String name() {
+        return "codex";
+    }
+
+    /// The models in ~/.codex/models_cache.json that codex lists for selection, with the effort levels each supports.
+    public ModelCatalog catalog() throws IOException {
+        var file = HOME.resolve(".codex/models_cache.json");
+        if (!Files.isRegularFile(file)) throw new UserError("no " + file + "; run codex once so it writes its model list");
+        var models = new ArrayList<Model>();
+        if (Json.parse(Files.readString(file)) instanceof Json.Obj root && root.get("models") instanceof Json.Arr(List<Json> list)) {
+            for (var item : list) {
+                if (!(item instanceof Json.Obj m) || m.str("slug") == null || !"list".equals(m.str("visibility"))) continue;
+                var levels = new ArrayList<Effort>();
+                if (m.get("supported_reasoning_levels") instanceof Json.Arr(List<Json> items)) {
+                    for (var level : items) {
+                        if (level instanceof Json.Obj o && o.str("effort") != null) Effort.of(o.str("effort")).ifPresent(levels::add);
+                    }
+                }
+                models.add(new Model(m.str("slug"), List.copyOf(levels)));
+            }
+        }
+        return new ModelCatalog(List.copyOf(models));
+    }
+
+    public List<String> command(TurnSpec.Agent turn) throws IOException {
+        var review = turn.review();
+        var runDir = turn.runDir();
+        var sandbox = turn.kind().edits() ? "workspace-write" : "read-only";
+        var last = runDir.resolve("turn-" + turn.n() + "-last.md").toString();
+        var config = new ArrayList<>(List.of("-c", "model_reasoning_effort=\"" + turn.thinking().key() + "\""));
+        if (turn.nav().ide()) config.addAll(facade(review.project(), turn.kind().edits()));
+        if (turn.kind() instanceof Kind.Plan) {
+            config.addAll(List.of("--output-schema", template("plan-verdict.schema.json").toAbsolutePath().toString()));
+        }
+        if (review.session().isEmpty()) {
+            var prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + turn.message();
+            var cmd = new ArrayList<>(List.of("codex", "exec", "--json", "-s", sandbox, "-C", review.project().toString(),
+                    "--ignore-user-config", "--skip-git-repo-check", "-o", last, "-m", review.model()));
+            cmd.addAll(config);
+            cmd.add(prompt);
+            return cmd;
+        }
+        // resume has no -s and no -C: the sandbox is a config override, and the process directory is the project
+        var cmd = new ArrayList<>(List.of("codex", "exec", "resume", review.session().get(), "--json",
+                "-c", "sandbox_mode=\"" + sandbox + "\"", "--ignore-user-config", "--skip-git-repo-check", "-o", last,
+                "-m", review.model()));
+        cmd.addAll(config);
+        cmd.add(turn.message());
+        return cmd;
+    }
+
+    /// `-c` overrides that register the project's idea-facade4j server for this run only, limited to the facade tools the session may call.
+    static List<String> facade(Path project, boolean edits) throws IOException {
+        var server = IntelliJ.facadeServer(facadeConfig(project).orElseThrow());
+        var env = new LinkedHashMap<>(server.env());
+        IntelliJ.facadeEnv(env);
+        var key = "mcp_servers.idea-facade4j.";
+        return List.of("-c", key + "command=" + Json.quote(server.command()),
+                "-c", key + "args=" + toml(server.args()),
+                "-c", key + "env=" + env.entrySet().stream().map(e -> Json.quote(e.getKey()) + "=" + Json.quote(e.getValue()))
+                        .collect(Collectors.joining(",", "{", "}")),
+                "-c", key + "startup_timeout_sec=30", // the facade's cold start is longer than codex's default
+                "-c", key + "enabled_tools=" + toml(IntelliJ.facadeTools(edits)));
+    }
+
+    /// A TOML array of strings. TOML basic strings take JSON's escapes.
+    static String toml(List<String> items) {
+        return items.stream().map(Json::quote).collect(Collectors.joining(",", "[", "]"));
+    }
+
+    public void env(Map<String, String> env, Ide.Nav nav) {
+    }
+
+    /// The thread id from `thread.started`, the last agent message, and the command and MCP calls (labelled like omp's).
+    public TurnResult parse(Path runDir, int n) throws IOException {
+        var log = runDir.resolve("turn-" + n + ".jsonl");
+        if (!Files.exists(log)) return new TurnResult(Optional.empty(), "", List.of());
+        String session = null;
+        var text = "";
+        var tools = new ArrayList<String>();
+        for (var line : Files.readAllLines(log)) {
+            if (line.isBlank() || !line.startsWith("{")) continue;
+            if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue; // a line still being written
+            switch (Optional.ofNullable(ev.str("type")).orElse("")) {
+                case "thread.started" -> session = ev.str("thread_id");
+                case "item.completed" -> {
+                    if (ev.get("item") instanceof Json.Obj item) {
+                        switch (Optional.ofNullable(item.str("type")).orElse("")) {
+                            case "agent_message" -> text = Optional.ofNullable(item.str("text")).orElse(text);
+                            case "command_execution" -> tools.add("Bash: " + item.str("command"));
+                            case "mcp_tool_call" -> tools.add("mcp__" + item.str("server") + "_" + item.str("tool"));
+                            default -> { }
+                        }
+                    }
+                }
+                default -> { }
+            }
+        }
+        return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools));
+    }
+}

@@ -55,6 +55,10 @@ record Claude() implements SessionHarness {
             cmd.addAll(List.of("--mcp-config", facadeConfig(review.project()).orElseThrow().toString()));
             IntelliJ.facadeTools(impl).forEach(t -> allow.add("mcp__idea-facade4j__" + t));
         }
+        if (!review.addDirs().isEmpty()) {
+            cmd.add("--add-dir");
+            review.addDirs().forEach(d -> cmd.add(d.toString()));
+        }
         cmd.add("--allowedTools");
         cmd.addAll(allow);
         cmd.add("--disallowedTools");

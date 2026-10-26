@@ -146,7 +146,11 @@ public final class Xr {
             case "plan" -> new Kind.Plan(harness, mode, PlanSpec.parse(f));
             default -> new Kind.Review(harness, mode);
         };
-        var addDirs = f.get("add-dir").map(Xr::addDirs).orElse(List.of());
+        var addDirs = new ArrayList<>(f.get("add-dir").map(Xr::addDirs).orElse(List.of()));
+        // the reviewer must read the plan file, which often lives outside the project
+        if (kind instanceof Kind.Plan p && !p.spec().path().startsWith(project) && !addDirs.contains(p.spec().path().getParent())) {
+            addDirs.add(p.spec().path().getParent());
+        }
         var maxTime = f.get("max-time").map(Xr::maxTime).orElse(kind.defaultMaxTime());
         if (harness instanceof Omp) checkOmpFlags();
         var resolved = harness.resolve(asked.model(), thinking);

@@ -15,7 +15,7 @@ import static xr.cli.Env.HOME;
 
 /// `omp models` (about 2.4 s) and `agy models` (about 6.1 s) are slow and change rarely, so xr keeps their lists for [#TTL] in `${XDG_CACHE_HOME:-~/.cache}/xr/models-<harness>.json`. A model missing from a cached list reloads it once (see [Harness#resolve]); `--refresh` reloads it now.
 public final class ModelCache {
-    static final Duration TTL = Duration.ofDays(7);
+    static final Duration TTL = Duration.ofDays(30);
 
     /// harnesses whose list this process loaded live, so a miss on them is final
     private static final Set<String> LIVE = new HashSet<>();

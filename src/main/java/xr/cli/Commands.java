@@ -45,7 +45,7 @@ public final class Commands {
     public static void usage() {
         System.err.println("""
                 usage:
-                  xr models [--harness omp|codex|claude] [--refresh]   model list with thinking levels (omp: cached 7 days;
+                  xr models [--harness omp|codex|claude] [--refresh]   model list with thinking levels (omp: cached 30 days;
                                              codex: ~/.codex cache; claude: fixed); --refresh reloads the omp list
                   xr start --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
@@ -69,7 +69,7 @@ public final class Commands {
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
                            checks: HEAD and branch unchanged, only listed files changed, acceptance exits 0 (exit 1 if not)
-                  xr agy-models [--refresh]                  agy model list, cached 7 days; --refresh reloads it
+                  xr agy-models [--refresh]                  agy model list, cached 30 days; --refresh reloads it
                   xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|strict|off]
                                              (--thinking changes effort for this and later turns; same model;

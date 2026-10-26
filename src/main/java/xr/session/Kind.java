@@ -33,7 +33,7 @@ public sealed interface Kind {
         }
     }
 
-    /// Read-only; every turn ends with a verdict (nudge-plan.md, see [Xr#planRound]).
+    /// Read-only; every turn ends with a verdict (nudge-plan.md, see [xr.plan.PlanRounds#planRound]).
     record Plan(SessionHarness harness, Ide ide, PlanSpec spec) implements Agent {
         public Agent withIde(Ide mode) {
             return new Plan(harness, mode, spec);

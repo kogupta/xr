@@ -11,17 +11,15 @@ import xr.session.Kind;
 import xr.session.TurnResult;
 import xr.session.TurnSpec;
 
-import static xr.Xr.*;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 import java.util.stream.Collectors;
+
+import static xr.cli.Env.HOME;
+import static xr.cli.Env.resource;
+import static xr.ide.IntelliJ.facadeConfig;
 
 /// codex exec in JSON mode: read-only for reviews and plans, workspace-write for impl. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. IDE tools come from `-c mcp_servers` overrides, since codex runs with --ignore-user-config; codex has no `--ide strict`, because its shell is the only way it reads files.
 public record Codex() implements SessionHarness {

@@ -2,10 +2,9 @@ package xr.ide;
 
 // ---------------------------------------------------------------- review state
 
-import xr.Xr;
 import xr.cli.UserError;
 
-/// `--ide auto|require|strict|off`: whether a turn gets IDE tools (see [Xr#nav]). Stored per session in lowercase.
+/// `--ide auto|require|strict|off`: whether a turn gets IDE tools (see [IntelliJ#nav]). Stored per session in lowercase.
 public enum Ide {
     AUTO, REQUIRE, STRICT, OFF;
 

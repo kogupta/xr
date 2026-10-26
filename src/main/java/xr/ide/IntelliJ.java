@@ -1,9 +1,9 @@
 package xr.ide;
 
 import xr.cli.UserError;
+import xr.harness.Codex;
 import xr.json.Json;
-
-import static xr.Xr.*;
+import xr.session.Kind;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +14,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import static xr.cli.Env.home;
 
 // ---------------------------------------------------------------- IntelliJ preflight
 
@@ -175,5 +177,47 @@ public final class IntelliJ {
     static String tail(Path p) throws IOException {
         var lines = Files.readAllLines(p).stream().filter(l -> !l.startsWith("SLF4J")).toList();
         return String.join("\n", lines.subList(Math.max(0, lines.size() - 5), lines.size()));
+    }
+
+    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search, which codex cannot do (its shell is how it reads files). `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning.
+    public static Ide.Nav nav(Kind.Agent kind, Path project) throws IOException, InterruptedException {
+        var mode = kind.ide();
+        if (mode == Ide.STRICT && kind.harness() instanceof Codex) {
+            throw new UserError("--ide strict cannot take the shell away from codex; use --ide require");
+        }
+        if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return Ide.Nav.NONE;
+        var required = mode == Ide.REQUIRE || mode == Ide.STRICT;
+        if (facadeConfig(project).isEmpty()) {
+            if (required) {
+                throw new UserError("--ide " + mode.key() + " needs a .mcp.json that registers idea-facade4j in " + project
+                        + " or a parent up to the git top-level");
+            }
+            return Ide.Nav.NONE;
+        }
+        if (required) {
+            IntelliJ.preflight(project);
+            return mode == Ide.STRICT ? Ide.Nav.IDE_ONLY : Ide.Nav.IDE;
+        }
+        try {
+            IntelliJ.preflight(project);
+            return Ide.Nav.IDE;
+        } catch (UserError e) {
+            System.err.println("xr: --ide auto: IntelliJ not ready (" + e.getMessage().lines().findFirst().orElse("")
+                    + "); running without IDE tools");
+            return Ide.Nav.NONE;
+        }
+    }
+
+    /// The .mcp.json in the project, or in a parent up to and including the git top-level, that registers idea-facade4j.
+    public static Optional<Path> facadeConfig(Path project) throws IOException {
+        for (var dir = project; dir != null; dir = dir.getParent()) {
+            var mcp = dir.resolve(".mcp.json");
+            if (Files.isRegularFile(mcp) && Json.tryParse(Files.readString(mcp)).orElse(null) instanceof Json.Obj o
+                    && o.get("mcpServers") instanceof Json.Obj servers && servers.get("idea-facade4j") != null) {
+                return Optional.of(mcp);
+            }
+            if (Files.exists(dir.resolve(".git"))) break;
+        }
+        return Optional.empty();
     }
 }

@@ -4,16 +4,17 @@ import xr.cli.UserError;
 import xr.json.Json;
 import xr.markdown.Markdown;
 
-import static xr.Xr.*;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import static xr.process.Processes.exec;
 
 /// A chore brief's machine-checked parts: the files it may change (`## Files`, one path or glob per bullet, relative to the project) and the command that proves it done (`## Acceptance`, the first fenced block).
 public record Chore(List<String> files, String acceptance) {
@@ -66,7 +67,7 @@ public record Chore(List<String> files, String acceptance) {
 
     public record Verdict(boolean passed, String report) {}
 
-    /// HEAD and branch unchanged, nothing outside `## Files` changed since the baseline, and the acceptance command exits 0 within [xr.Xr#ACCEPTANCE_TIMEOUT]. Its output goes to `turn-N-acceptance.log`.
+    /// HEAD and branch unchanged, nothing outside `## Files` changed since the baseline, and the acceptance command exits 0 within [#ACCEPTANCE_TIMEOUT]. Its output goes to `turn-N-acceptance.log`.
     public static Verdict verify(Path project, Path runDir, int n) throws IOException, InterruptedException {
         var spec = parse(Files.readString(runDir.resolve("brief.md")));
         var base = Baseline.load(runDir);
@@ -159,4 +160,6 @@ public record Chore(List<String> files, String acceptance) {
     static String abbrev(String sha) {
         return sha.length() > 10 ? sha.substring(0, 10) : sha;
     }
+
+    public static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
 }

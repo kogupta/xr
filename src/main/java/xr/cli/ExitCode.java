@@ -1,8 +1,6 @@
 package xr.cli;
 
-import xr.Xr;
-
-/// The exit codes xr chooses itself. A turn that ran to its end exits with the harness's own code instead (see [Xr#runTurn]).
+/// The exit codes xr chooses itself. A turn that ran to its end exits with the harness's own code instead (see [xr.session.Runner#runTurn]).
 public enum ExitCode {
     OK(0), FAILED(1), USAGE(2), REVISE(3), BLOCKED(4), MALFORMED(5), ROUND_LIMIT(6),
     /// a crash inside xr (an unexpected exception), so it is never read as a failed model run or a usage error

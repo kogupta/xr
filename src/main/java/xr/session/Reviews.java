@@ -1,13 +1,11 @@
 package xr.session;
 
-import xr.harness.SessionHarness;
 import xr.cli.UserError;
+import xr.harness.SessionHarness;
 import xr.ide.Ide;
 import xr.json.Json;
 import xr.model.Effort;
 import xr.plan.PlanSpec;
-
-import static xr.Xr.*;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,11 +13,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
+
+import static xr.cli.Env.HOME;
 
 public final class Reviews {
     public static synchronized void append(Map<String, Object> event) throws IOException {
@@ -117,5 +113,15 @@ public final class Reviews {
         var r = all.get(id);
         if (r == null) throw new UserError("no review " + id + "; see `xr list`");
         return r;
+    }
+
+    public static final Path STATE = stateHome().resolve("xr");
+
+    public static final Path REVIEWS = STATE.resolve("reviews.jsonl");
+
+    /// `$XDG_STATE_HOME`, or `~/.local/state` when it is unset or empty.
+    static Path stateHome() {
+        var xdg = System.getenv("XDG_STATE_HOME");
+        return xdg == null || xdg.isEmpty() ? HOME.resolve(".local/state") : Path.of(xdg);
     }
 }

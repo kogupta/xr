@@ -3,20 +3,15 @@ package xr.model;
 import xr.harness.Harness;
 import xr.json.Json;
 
-import static xr.Xr.*;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
+
+import static xr.cli.Env.HOME;
 
 /// `omp models` (about 2.4 s) and `agy models` (about 6.1 s) are slow and change rarely, so xr keeps their lists for [#TTL] in `${XDG_CACHE_HOME:-~/.cache}/xr/models-<harness>.json`. A model missing from a cached list reloads it once (see [Harness#resolve]); `--refresh` reloads it now.
 public final class ModelCache {

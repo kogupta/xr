@@ -1,5 +1,6 @@
 package xr.harness;
 
+import xr.cli.UserError;
 import xr.ide.Ide;
 import xr.ide.IntelliJ;
 import xr.model.ModelCatalog;
@@ -10,6 +11,8 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+
+import static xr.process.Processes.exec;
 
 /// omp in print mode with JSON events. Its IDE tools come from the project's .mcp.json; with `--ide strict` the turn runs without bash, grep and glob, so the facade is its only search.
 public record Omp() implements SessionHarness {
@@ -47,6 +50,17 @@ public record Omp() implements SessionHarness {
     public void env(Map<String, String> env, Ide.Nav nav) {
         if (nav.ide()) {
             IntelliJ.facadeEnv(env);
+        }
+    }
+
+    /// Fails fast if omp renamed the flags xr depends on, instead of wasting a model turn.
+    public static void checkOmpFlags() throws IOException, InterruptedException {
+        var help = exec(List.of("omp", "--help"));
+        for (var flag : List.of("--model=", "--thinking=", "--mode=", "--resume=", "--config=", "--append-system-prompt=", "--max-time=",
+                "--session-dir=")) {
+            if (!help.contains(flag)) {
+                throw new UserError("omp --help no longer lists " + flag + "; update Xr.java");
+            }
         }
     }
 }

@@ -1,0 +1,30 @@
+package xr.cli;
+
+import java.io.IOException;
+import java.nio.file.Path;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/// Where xr runs from: the user home, the xr home the wrapper sets, and the resources on the classpath.
+public final class Env {
+    private Env() {}
+
+    public static final Path HOME = Path.of(System.getProperty("user.home"));
+
+    /// The xr home (tools/xr), where the wrapper lives. The wrapper sets XR_HOME; it is read here, not in a static field, so that usage() still works without it.
+    public static Path home() {
+        var home = System.getenv("XR_HOME");
+        if (home == null || home.isEmpty()) {
+            throw new UserError("XR_HOME is not set; run xr through the xr wrapper (~/.local/bin/xr, see tools/xr/README.md)");
+        }
+        return Path.of(home);
+    }
+
+    /// A nudge template or schema from src/main/resources/xr, which the wrapper copies onto the classpath.
+    public static String resource(String name) throws IOException {
+        try (var in = Env.class.getResourceAsStream("/xr/" + name)) {
+            if (in == null) throw new IllegalStateException("xr/" + name + " is not on the classpath; the wrapper copies src/main/resources there");
+            return new String(in.readAllBytes(), UTF_8);
+        }
+    }
+}

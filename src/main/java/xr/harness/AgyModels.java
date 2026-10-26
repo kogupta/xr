@@ -4,10 +4,10 @@ import xr.cli.UserError;
 import xr.model.Model;
 import xr.model.ModelCache;
 
-import static xr.Xr.*;
-
 import java.io.IOException;
 import java.util.List;
+
+import static xr.process.Processes.exec;
 
 // ---------------------------------------------------------------- chores (agy)
 

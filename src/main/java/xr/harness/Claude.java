@@ -12,8 +12,6 @@ import xr.session.Kind;
 import xr.session.TurnResult;
 import xr.session.TurnSpec;
 
-import static xr.Xr.*;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,6 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
+
+import static xr.cli.Env.resource;
+import static xr.ide.IntelliJ.facadeConfig;
 
 /// claude -p in stream-json. Every turn carries the same settings: hooks, plugins and the output style are off, and only the project's settings load. A review reads the repo and runs read-only git; impl may edit and runs the brief's `## Build` command. Deny rules win over the project's allow rules, so git writes and file edits stay blocked.
 public record Claude() implements SessionHarness {

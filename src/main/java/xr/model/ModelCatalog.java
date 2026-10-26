@@ -2,12 +2,12 @@ package xr.model;
 
 import xr.cli.UserError;
 
-import static xr.Xr.*;
-
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
+
+import static xr.process.Processes.exec;
 
 public record ModelCatalog(List<Model> models) {
     public static ModelCatalog load() throws IOException, InterruptedException {

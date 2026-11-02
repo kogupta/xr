@@ -106,7 +106,7 @@ public final class PlanRounds {
         return ev;
     }
 
-    /// After a plan turn: the verdict event (malformed ones included), the loop lines, and the exit code. 1 when the harness failed, 5 malformed, 6 a REVISE at the round limit.
+    /// After a plan turn: the verdict event (malformed ones included), the next step after a REVISE, and the exit code. 1 when the harness failed, 5 malformed.
     public static int planRound(Review review, PlanSpec plan, int n, int exit, TurnResult events, String planSha) throws IOException {
         if (exit != 0) return ExitCode.FAILED.code;
         var ev = new LinkedHashMap<String, Object>();
@@ -130,13 +130,9 @@ public final class PlanRounds {
         ev.put("planSha256", planSha);
         Reviews.append(ev);
         IO.println("verdict: " + PlanVerdict.label(verdict));
-        if (!(verdict instanceof PlanVerdict.Revise) || !plan.loop()) return PlanVerdict.exitCode(verdict).code;
+        if (!(verdict instanceof PlanVerdict.Revise)) return PlanVerdict.exitCode(verdict).code;
         var open = PlanVerdict.findingsOf(verdict).stream().map(Finding::id).toList();
-        IO.println("round " + n + "/" + plan.maxRounds() + "  open: " + String.join(",", open));
-        if (n >= plan.maxRounds()) {
-            IO.println("round limit reached; the open findings go to the user");
-            return ExitCode.ROUND_LIMIT.code;
-        }
+        IO.println("round " + n + "  open: " + String.join(",", open));
         IO.println("next: xr ask " + review.id() + " @<dispositions file>");
         return ExitCode.REVISE.code;
     }

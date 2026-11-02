@@ -1,6 +1,24 @@
 # xr
 
-xr drives one omp reviewer session, or one agy chore, from one-shot shell calls. Each review is a stateful session with its own run directory, so follow-up questions resume the same conversation, and every turn is kept as an omp or agy JSON event log. The Claude skill that tells the agent when to use it lives in `dotfiles/home_dir/.agents/skills/xr`.
+xr drives resumable code reviews, plan reviews and implementation sessions through omp, Codex or Claude, plus mechanically verified chores through agy. Each session has its own run directory, saved prompts and per-turn JSON event logs. Follow-up questions resume the same conversation. The skill that tells an agent when to use xr lives in the sibling dotfiles repository at `dotfiles/home_dir/.agents/skills/xr`.
+
+## Commands
+
+- `xr models --harness omp|codex|claude`: list models and thinking levels before choosing them.
+- `xr start --model <harness:model> --thinking <level> --project <abs dir> <brief.md>`: start a code review.
+- `xr impl`: the same session flags, with editing allowed and commits forbidden by the session instructions.
+- `xr plan`: review a plan with structured verdicts and finding dispositions (below).
+- `xr chore --project <abs git dir> <brief.md>`: run an agy chore; the brief must declare `## Files` and a fenced shell command under `## Acceptance`. xr checks changed-file scope, unchanged HEAD/branch and acceptance after every turn.
+- `xr ask <id> <message | @file>`: continue a session.
+- `xr list`, `xr status <id>` and `xr result <id>`: inspect sessions and their output.
+
+Run `xr` without arguments for the full command syntax.
+
+## Concurrency
+
+xr permits only one running session per harness across all projects, including reviews, plans and implementation sessions. Different harnesses may run side by side. A launch lock and a running-session check enforce this policy; separate run directories do not bypass it. There is no built-in multi-lane review fan-out or result aggregation.
+
+Herdr can manage multiple interactive agents in terminal panes, but it does not replace xr's plan-verdict/disposition protocol, chore acceptance checks or harness-specific IDE configuration. Running xr in several panes still enforces xr's same-harness restriction.
 
 ## Install
 
@@ -16,9 +34,9 @@ State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`,
 
 ## Plan review
 
-`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself, and `--no-loop` or `--max-rounds N` (default 5). Each turn must end with a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. Codex and claude also get the verdict schema from `plan-verdict.schema.json`; omp relies on the fenced JSON block that `nudge-plan.md` asks for. agy runs chores only, so `start`, `impl` and `plan` refuse an `agy:` model.
+`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself. Each turn must end with a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. Codex and claude also get the verdict schema from `plan-verdict.schema.json`; omp relies on the fenced JSON block that `nudge-plan.md` asks for. agy runs chores only, so `start`, `impl` and `plan` refuse an `agy:` model.
 
-The loop is on by default. After a REVISE, xr prints the open finding ids and the next `xr ask` command. Answer with `xr ask <id> @file`, where the file has a `## Dispositions` section with one line per open finding:
+A plan review runs until the reviewer agrees or blocks; there is no round limit. After a REVISE, xr prints the open finding ids and the next `xr ask` command. Answer with `xr ask <id> @file`, where the file has a `## Dispositions` section with one line per open finding:
 
 ```
 F1: accepted - split the migration into two steps
@@ -28,7 +46,7 @@ F2: rejected - the rollback is already covered in section 4
 
 Each resolution is `accepted`, `rejected` or `superseded`, and every line needs a reason. xr refuses a message with a missing, unknown or duplicate id, or with an empty reason, before any turn starts. An accepted finding with an unchanged plan file prints a warning and is not refused.
 
-Exit codes for `xr plan` and for `xr ask` on a plan session: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 6 REVISE at the round limit, 1 run failed, 2 usage.
+Exit codes for `xr plan` and for `xr ask` on a plan session: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 1 run failed, 2 usage.
 
 `xr verdict-check <file>` reads a saved final answer with the same rules and exits with the same codes. The cases under `src/test/resources/fixtures/verdict` cover each one.
 

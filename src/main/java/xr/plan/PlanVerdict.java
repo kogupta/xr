@@ -49,7 +49,7 @@ public sealed interface PlanVerdict {
         };
     }
 
-    /// The exit code of a verdict (malformed and the round limit have their own, see planRound).
+    /// The exit code of a valid verdict (malformed answers are handled by planRound).
     static ExitCode exitCode(PlanVerdict v) {
         return switch (v) {
             case Agree a -> ExitCode.OK;

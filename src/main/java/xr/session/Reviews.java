@@ -92,8 +92,7 @@ public final class Reviews {
     /// The plan options of a plan session, read back from its turn-1 start event.
     static PlanSpec planSpecOf(Json.Obj ev) {
         if (ev.str("plan") == null) throw new UserError("the plan session " + ev.str("id") + " in " + REVIEWS + " names no plan file");
-        var loop = !(ev.get("loop") instanceof Json.Bool(boolean value)) || value;
-        return new PlanSpec(Path.of(ev.str("plan")), loop, (int) ev.num("maxRounds"));
+        return new PlanSpec(Path.of(ev.str("plan")));
     }
 
     /// `addDirs` of a start event: a JSON array, or a comma-separated string in events written before 2026-10-25. Empty when the event has none.

@@ -109,8 +109,6 @@ public final class Runner {
                         "runDir", runDir.toString(), "kind", review.kind().key(), "harness", harness.name()));
                 if (review.kind() instanceof Kind.Plan p) {
                     startEv.put("plan", p.spec().path().toString());
-                    startEv.put("loop", p.spec().loop());
-                    startEv.put("maxRounds", p.spec().maxRounds());
                 }
             }
             Reviews.append(startEv);

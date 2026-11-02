@@ -27,7 +27,7 @@ public final class Xr {
                 case "facade" -> System.exit(facade(Flags.parse(rest, "project")));
                 case "start" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), "review"));
                 case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), "impl"));
-                case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan", "no-loop", "max-rounds"), "plan"));
+                case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan"), "plan"));
                 case "chore" -> System.exit(chore(Flags.parse(rest, "model", "project", "title", "max-time")));
                 case "agy-models" -> {
                     if (Flags.parse(rest, "refresh").get("refresh").isPresent()) ModelCache.expire("agy");

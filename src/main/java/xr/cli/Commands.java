@@ -58,10 +58,10 @@ public final class Commands {
                            an implementation session: may edit the project, never commits; a claude impl brief needs
                            a "## Build" section with the build and test command
                   xr plan --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
-                           --plan <abs path of the plan file> [--no-loop] [--max-rounds 5] [--title <t>] [--add-dir <abs dir>[,...]]
+                           --plan <abs path of the plan file> [--title <t>] [--add-dir <abs dir>[,...]]
                            [--max-time 45m] [--ide auto|require|strict|off] <brief.md | ->
                            a read-only reviewer of the plan file. Each turn ends with a verdict: AGREE, REVISE or BLOCKED.
-                           Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 6 REVISE at the round limit, 1 run failed.
+                           Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 1 run failed.
                            Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
                            finding: `F1: accepted|rejected|superseded - <reason>`
                   xr verdict-check <file>                    the verdict of a saved final answer (exit 0, 3, 4 or 5)
@@ -272,11 +272,11 @@ public final class Commands {
         System.out.printf("project  %s%n", review.project());
         System.out.printf("session  %s%n", review.session().orElse("-"));
         System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.status().key(), turn.elapsed().toSeconds());
-        if (review.kind() instanceof Kind.Plan p) {
+        if (review.kind() instanceof Kind.Plan) {
             var verdicts = verdicts(review.id());
             var last = verdicts.isEmpty() ? "none" : verdicts.getLast().str("verdict");
             var open = openIds(lastValidVerdict(review.id()));
-            System.out.printf("round    %d/%d  last=%s  open=%s%n", turn.n(), p.spec().maxRounds(), last,
+            System.out.printf("round    %d  last=%s  open=%s%n", turn.n(), last,
                     open.isEmpty() ? "-" : String.join(",", open));
         }
         if (review.kind() instanceof Kind.Agent a && a.ide() != Ide.OFF) {

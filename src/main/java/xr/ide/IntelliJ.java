@@ -2,6 +2,7 @@ package xr.ide;
 
 import xr.cli.UserError;
 import xr.harness.Codex;
+import xr.harness.Zcode;
 import xr.json.Json;
 import xr.session.Kind;
 
@@ -187,6 +188,14 @@ public final class IntelliJ {
         }
         if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return Ide.Nav.NONE;
         var required = mode == Ide.REQUIRE || mode == Ide.STRICT;
+        // The zcode runtime's headless mode has no facade wiring yet (its MCP config source is
+        // unverified); require/strict would silently promise tools the session cannot have.
+        if (kind.harness() instanceof Zcode) {
+            if (required) {
+                throw new UserError("--ide " + mode.key() + ": the zcode harness has no IDE facade wiring yet; use --ide auto or off");
+            }
+            return Ide.Nav.NONE;
+        }
         if (facadeConfig(project).isEmpty()) {
             if (required) {
                 throw new UserError("--ide " + mode.key() + " needs a .mcp.json that registers idea-facade4j in " + project

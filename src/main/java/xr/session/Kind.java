@@ -8,7 +8,7 @@ import xr.plan.PlanSpec;
 
 import java.time.Duration;
 
-/// What a session does. An agent session (review, impl, plan) runs in omp, codex or claude with an IDE mode; a chore runs in agy without one. The kind fixes the nudge template, the default time limit and whether the session may edit the project.
+/// What a session does. An agent session (review, impl, plan) runs in omp, codex, claude or zcode with an IDE mode; a chore runs in agy without one. The kind fixes the nudge template, the default time limit and whether the session may edit the project.
 public sealed interface Kind {
     sealed interface Agent extends Kind {
         SessionHarness harness();

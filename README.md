@@ -1,10 +1,12 @@
 # xr
 
-xr drives resumable code reviews, plan reviews and implementation sessions through omp, Codex or Claude, plus mechanically verified chores through agy. Each session has its own run directory, saved prompts and per-turn JSON event logs. Follow-up questions resume the same conversation. The skill that tells an agent when to use xr lives in the sibling dotfiles repository at `dotfiles/home_dir/.agents/skills/xr`.
+xr drives resumable code reviews, plan reviews and implementation sessions through omp, Codex, Claude or zcode, plus mechanically verified chores through agy. Each session has its own run directory, saved prompts and per-turn JSON event logs. Follow-up questions resume the same conversation. The skill that tells an agent when to use xr lives in the sibling dotfiles repository at `dotfiles/home_dir/.agents/skills/xr`.
+
+The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) headlessly, the way zcode-cli does: model and thinking level ride a per-run snapshot of the personal provider config, reviews run with Edit/Write disallowed, and auth is the credential store shared with the ZCode desktop app (zcode sessions also appear in the desktop session history). It has no IDE facade wiring yet: `--ide require`/`strict` refuse, `auto` runs without IDE tools. Reviews run in the runtime's default permissive mode with Edit/Write denied via `--disallowed-tools`; git writes are forbidden by the nudge, not by tool permissions — claude's deny rules and codex's read-only sandbox are stricter.
 
 ## Commands
 
-- `xr models --harness omp|codex|claude`: list models and thinking levels before choosing them.
+- `xr models --harness omp|codex|claude|zcode`: list models and thinking levels before choosing them.
 - `xr start --model <harness:model> --thinking <level> --project <abs dir> <brief.md>`: start a code review.
 - `xr impl`: the same session flags, with editing allowed and commits forbidden by the session instructions.
 - `xr plan`: review a plan with structured verdicts and finding dispositions (below).

@@ -5,6 +5,7 @@ import xr.harness.AgyModels;
 import xr.harness.Claude;
 import xr.harness.Omp;
 import xr.harness.SessionHarness;
+import xr.harness.Zcode;
 import xr.ide.Ide;
 import xr.ide.IntelliJ;
 import xr.json.Json;
@@ -45,19 +46,20 @@ public final class Commands {
     public static void usage() {
         System.err.println("""
                 usage:
-                  xr models [--harness omp|codex|claude] [--refresh]   model list with thinking levels (omp: cached 30 days;
-                                             codex: ~/.codex cache; claude: fixed); --refresh reloads the omp list
-                  xr start --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
+                  xr models [--harness omp|codex|claude|zcode] [--refresh]   model list with thinking levels (omp: cached 30 days;
+                                             codex: ~/.codex cache; claude: fixed; zcode: the zcode-cli catalog, cached like omp); --refresh reloads
+                  xr start --model [omp:<provider/id> | codex:<id> | claude:<alias> | zcode:<provider/id>] --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
                            [--ide auto|require|strict|off]  auto (default): IDE tools when the project's .mcp.json has an
                                                      idea-facade4j entry and IntelliJ is ready, else a warning;
                                                      require: fail when IntelliJ is not ready; off: no IDE tools;
                                                      strict: require, and no built-in search (omp: no bash, grep, glob;
-                                                     claude: no Grep, Glob). codex takes no strict: its shell reads files
+                                                     claude: no Grep, Glob). zcode takes no ide yet: require/strict refuse,
+                                                     auto runs without. codex takes no strict: its shell reads files
                   xr impl  (same flags as start; --max-time defaults to 90m)
                            an implementation session: may edit the project, never commits; a claude impl brief needs
                            a "## Build" section with the build and test command
-                  xr plan --model [omp:<provider/id> | codex:<id> | claude:<alias>] --thinking <level> --project <abs dir>
+                  xr plan --model [omp:<provider/id> | codex:<id> | claude:<alias> | zcode:<provider/id>] --thinking <level> --project <abs dir>
                            --plan <abs path of the plan file> [--title <t>] [--add-dir <abs dir>[,...]]
                            [--max-time 45m] [--ide auto|require|strict|off] <brief.md | ->
                            a read-only reviewer of the plan file. Each turn ends with a verdict: AGREE, REVISE or BLOCKED.
@@ -87,12 +89,13 @@ public final class Commands {
         if (f.get("refresh").isPresent()) ModelCache.expire(name);
         var catalog = SessionHarness.named(name).catalog();
         if (catalog.models().isEmpty()) {
-            throw new UserError("`" + name + " models` returned no models; run `" + name + " login` first");
+            throw new UserError("`" + name + " models` returned no models; run `"
+                    + (name.equals("zcode") ? "zcode-cli doctor" : name + " login") + "`");
         }
         catalog.models().forEach(m -> IO.println(m.id() + "  thinking: " + String.join(",", m.thinking().stream().map(Effort::key).toList())));
     }
 
-    /// A review, impl or plan session in omp, codex or claude (see [Kind]).
+    /// A review, impl or plan session in omp, codex, claude or zcode (see [Kind]).
     public static int start(Flags f, String kindKey) throws IOException, InterruptedException {
         var asked = ModelArg.parse(f.required("model", "pick one from `xr models`"));
         var harness = asked.harness().map(SessionHarness::named).orElse(new Omp());
@@ -114,6 +117,7 @@ public final class Commands {
         }
         var maxTime = f.get("max-time").map(Args::maxTime).orElse(kind.defaultMaxTime());
         if (harness instanceof Omp) checkOmpFlags();
+        if (harness instanceof Zcode) Zcode.checkZcodeFlags();
         var resolved = harness.resolve(asked.model(), thinking);
         var nav = nav(kind, project);
         var brief = readArg(f.positional().getFirst(), true);
@@ -249,6 +253,7 @@ public final class Commands {
                 Effort thinking;
                 if (f.get("thinking").isPresent()) {
                     if (agent.harness() instanceof Omp) checkOmpFlags();
+                    if (agent.harness() instanceof Zcode) Zcode.checkZcodeFlags();
                     thinking = Effort.parse(f.get("thinking").get());
                     agent.harness().resolve(review.model(), thinking);
                 } else {

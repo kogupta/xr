@@ -6,7 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
-/// One session and its turns: a review, impl or plan session in omp, codex or claude, or a chore in agy. `session` is the harness's session id, known after the first turn ends.
+/// One session and its turns: a review, impl or plan session in omp, codex, claude or zcode, or a chore in agy. `session` is the harness's session id, known after the first turn ends.
 public record Review(String id, Kind kind, String model, Path project, List<Path> addDirs, String title, Path runDir, Optional<String> session,
               List<Turn> turns) {
     public boolean running() {

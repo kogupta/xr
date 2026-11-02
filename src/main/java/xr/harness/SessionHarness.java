@@ -11,7 +11,7 @@ import java.io.IOException;
 import java.util.List;
 
 /// A harness for agent sessions: it lists models with their thinking levels and runs a turn with IDE tools or without them.
-public sealed interface SessionHarness extends Harness permits Omp, Codex, Claude {
+public sealed interface SessionHarness extends Harness permits Omp, Codex, Claude, Zcode {
     /// argv for one turn
     List<String> command(TurnSpec.Agent turn) throws IOException;
 
@@ -31,6 +31,6 @@ public sealed interface SessionHarness extends Harness permits Omp, Codex, Claud
     /// The session harness for a `--model` prefix or a `--harness` value.
     static SessionHarness named(String name) {
         if (Harness.named(name) instanceof SessionHarness h) return h;
-        throw new UserError(name + " runs chores (xr chore), not agent sessions; use omp, codex or claude");
+        throw new UserError(name + " runs chores (xr chore), not agent sessions; use omp, codex, claude or zcode");
     }
 }

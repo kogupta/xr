@@ -86,7 +86,7 @@ public final class Runner {
                     .redirectInput(Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
                     .redirectOutput(log.toFile())
                     .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
-            harness.env(pb.environment(), nav);
+            harness.env(pb.environment(), nav, turn);
 
             if ("1".equals(System.getenv("XR_DRY_RUN"))) {
                 var hold = System.getenv("XR_DRY_RUN_HOLD_MS"); // test hook: keep the launch lock while a concurrent xr call runs

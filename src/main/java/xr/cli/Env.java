@@ -20,10 +20,10 @@ public final class Env {
         return Path.of(home);
     }
 
-    /// A nudge template or schema from src/main/resources/xr, which the wrapper copies onto the classpath.
+    /// A nudge template or schema from src/main/resources/xr, which the Maven build packages into xr.jar.
     public static String resource(String name) throws IOException {
         try (var in = Env.class.getResourceAsStream("/xr/" + name)) {
-            if (in == null) throw new IllegalStateException("xr/" + name + " is not on the classpath; the wrapper copies src/main/resources there");
+            if (in == null) throw new IllegalStateException("xr/" + name + " is not on the classpath; the Maven build packages src/main/resources into xr.jar");
             return new String(in.readAllBytes(), UTF_8);
         }
     }

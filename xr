@@ -1,19 +1,31 @@
 #!/usr/bin/env bash
-# Runs xr from classes compiled once per source version: about 80 ms a call, where `java Xr.java` compiles on every call (about 2.3 s).
+# Runs xr from a jar that Maven builds once per source version (the first call after a change builds it); a warm call costs the JVM start and xr's own work, not a compile.
 XR_HOME="$(dirname "$(readlink -f "$0")")"
 export XR_HOME
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/xr"
 mapfile -t sources < <(find "$XR_HOME/src/main/java" -name '*.java' | sort)
 mapfile -t resources < <(find "$XR_HOME/src/main/resources" -type f | sort)
-hash=$({ printf '%s\n' "${sources[@]}" "${resources[@]}"; cat "${sources[@]}" "${resources[@]}"; } | sha256sum | cut -c1-16)
-classes="$cache/$hash"
-if [ ! -f "$classes/xr/Xr.class" ]; then
+hash=$({ printf '%s\n' "${sources[@]}" "${resources[@]}" "$XR_HOME/pom.xml"; cat "${sources[@]}" "${resources[@]}" "$XR_HOME/pom.xml"; } | sha256sum | cut -c1-16)
+dir="$cache/$hash"
+if [ ! -f "$dir/xr.jar" ]; then
     mkdir -p "$cache"
-    tmp=$(mktemp -d "$classes.XXXXXX")
-    javac -d "$tmp" "${sources[@]}" || { rm -rf "$tmp"; exit 1; }
-    cp -r "$XR_HOME/src/main/resources/." "$tmp/"
-    # A concurrent xr call may have compiled the same version first; then this copy is dropped.
-    mv -T "$tmp" "$classes" 2>/dev/null || rm -rf "$tmp"
-    find "$cache" -mindepth 1 -maxdepth 1 -type d ! -name "$hash" -mmin +1440 -exec rm -rf {} +
+    # Concurrent cold starts share target/: one builds, the others wait and then reuse its jar.
+    exec 9>"$cache/build.lock"
+    flock 9
 fi
-exec java -cp "$classes" xr.Xr "$@"
+if [ ! -f "$dir/xr.jar" ]; then
+    log="$cache/build-$hash.log"
+    if ! (cd "$XR_HOME" && env -u _JAVA_OPTIONS ./mvnw -B package -DskipTests) > "$log" 2>&1; then
+        echo "xr: build failed, see $log" >&2
+        tail -n 30 "$log" >&2
+        exit 1
+    fi
+    tmp=$(mktemp -d "$dir.XXXXXX")
+    cp "$XR_HOME/target/xr.jar" "$tmp/xr.jar"
+    # A concurrent xr call may have built the same version first; then this copy is dropped.
+    mv -T "$tmp" "$dir" 2>/dev/null || rm -rf "$tmp"
+    find "$cache" -mindepth 1 -maxdepth 1 -type d ! -name "$hash" -mmin +1440 -exec rm -rf {} +
+    find "$cache" -maxdepth 1 -name 'build-*.log' ! -name "build-$hash.log" -mmin +1440 -delete
+fi
+exec 9>&-
+exec java -cp "$dir/xr.jar" xr.Xr "$@"

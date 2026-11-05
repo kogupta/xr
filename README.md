@@ -28,7 +28,7 @@ Herdr can manage multiple interactive agents in terminal panes, but it does not 
 ln -sf ~/depot/personal/local-ai-tools/tools/xr/xr ~/.local/bin/xr
 ```
 
-The wrapper sets `XR_HOME` to this directory, compiles `src/main/java` once per source version into `${XDG_CACHE_HOME:-~/.cache}/xr`, copies `src/main/resources` (the nudge templates and the plan verdict schema) next to the classes, and runs `xr.Xr` from there. xr reads the templates from the classpath. It uses `XR_HOME` only to find the IdeaFacade4J launcher, so IDE runs fail with an error that names `XR_HOME` when it is unset.
+The project is a Maven build (`pom.xml`, Java 27, no runtime dependencies), so `./mvnw package` in `tools/xr` produces `target/xr.jar`. The wrapper sets `XR_HOME` to this directory and builds on demand: when no cached jar matches the current sources, resources and `pom.xml`, it runs `./mvnw package` and copies the jar into `${XDG_CACHE_HOME:-~/.cache}/xr`, then runs `xr.Xr` from there. xr reads the templates from the classpath. It uses `XR_HOME` only to find the IdeaFacade4J launcher, so IDE runs fail with an error that names `XR_HOME` when it is unset.
 
 ## State
 

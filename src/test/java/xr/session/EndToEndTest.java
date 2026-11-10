@@ -316,7 +316,7 @@ class EndToEndTest {
 
     @Test
     void aRetryWithAKnownIdemKeyGetsItsReceiptBeforeAnyPreflight() throws Exception {
-        var s = script(turn("s1", "\"final\":" + DONE), turn("s1", "\"final\":" + DONE));
+        var s = script(turn("s1", "\"final\":" + DONE), turn("s1", "\"final\":" + DONE), turn("s1", "\"final\":" + DONE));
         var first = run(impl(s, "--idem", "k1"));
         assertEquals(0, first.exit(), msg(first));
         var id = session().value();
@@ -329,6 +329,13 @@ class EndToEndTest {
         assertEquals(0, askAgain.exit(), msg(askAgain));
         assertTrue(askAgain.err().contains(id + " turn 2 done (an earlier launch with this --idem key)"), msg(askAgain));
         assertEquals(2, history().find(ReviewId.of(id)).turns().size(), "no launch from a retry");
+        // a directory that --add-dir named on the first launch is gone by the retry
+        var extra = Files.createDirectories(home.resolve("extra"));
+        assertEquals(0, xr("ask", id, "with a dir", "--add-dir", extra.toString(), "--idem", "k4").exit());
+        Files.delete(extra);
+        var dirGone = xr("ask", id, "with a dir", "--add-dir", extra.toString(), "--idem", "k4");
+        assertEquals(0, dirGone.exit(), msg(dirGone));
+        assertTrue(dirGone.err().contains(id + " turn 3 done (an earlier launch with this --idem key)"), msg(dirGone));
         var fresh = run(Map.of("XR_FAKE_HARNESS", "0"), impl(s, "--idem", "k3"));
         assertEquals(2, fresh.exit(), "a new key goes through the checks: " + msg(fresh));
     }

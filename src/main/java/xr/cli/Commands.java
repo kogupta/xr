@@ -241,12 +241,14 @@ public final class Commands {
 
     /// `xr ask [<id>] <message | @file>`: the next turn of a session whose latest turn is terminal. A turn that asked questions is answered with `xr reply`, not `ask`.
     public static int ask(Flags f) throws IOException, InterruptedException {
-        var args = SessionArgs.Ask.parse(f);
         var opts = Turns.Options.parse(f);
-        var message = readArg(args.message(), false);
+        // the replay comes before parsing, which checks --add-dir directories that may be gone since the first launch
+        var pos = f.positional();
+        var message = pos.size() == 1 || pos.size() == 2 ? readArg(pos.getLast(), false) : "";
         var idem = opts.idem("ask", f, List.of(message));
         var replayed = Turns.replayed(idem, opts);
         if (replayed.isPresent()) return replayed.get();
+        var args = SessionArgs.Ask.parse(f);
         var found = Reviews.history().find(args.id());
         var id = found.id();
         var turnKind = args.forKind(found.kind());

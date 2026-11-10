@@ -57,8 +57,8 @@ public final class Record {
         var title = f.get("title").orElse(Args.firstLine(report));
         var agent = f.get("agent").map(String::strip).filter(s -> !s.isEmpty());
         var planSha = plan.isPresent() ? Optional.of(Chore.sha256(Files.readAllBytes(plan.get().path()))) : Optional.<String>empty();
-        var id = Reviews.LOG.transaction(tx -> {
-            var earlier = agent.isPresent() ? continued(tx.history(), agent.get(), name) : Optional.<Review>empty();
+        var recorded = Reviews.LOG.transaction(tx -> {
+            var earlier = agent.isPresent() ? continued(tx.history(), agent.get(), kind, model, project, Launcher.orchestrator()) : Optional.<Review>empty();
             var review = earlier.map(r -> r.withKind(kind)).orElse(null);
             var runDir = review == null ? Runner.newRunDir(Reviews.STATE) : review.runDir();
             var n = review == null ? TurnNo.FIRST : review.latest().n().next();
@@ -77,23 +77,34 @@ public final class Record {
                     n.isFirst() ? Optional.of(new Event.Opening(kind, model, project, title, runDir)) : Optional.empty(), Launcher.orchestrator()));
             events.addAll(finish.events(review, n, false));
             tx.append(events);
-            return review.id();
+            return new Recorded(review.id(), n);
         });
         var h = Reviews.LOG.readQuietly();
-        var review = h.find(id);
-        var turn = review.latest();
+        var review = h.find(recorded.id());
+        // this report's own turn, not whatever a concurrent record of the same agent appended after it
+        var turn = review.turns().stream().filter(t -> t.n().equals(recorded.turn())).findFirst().orElseThrow();
         IO.println(Outcomes.describe(h, review, turn, false, Waiter.STALL));
         return Outcomes.exitCode(h, review, turn, false);
     }
 
-    /// The latest recorded session of the same kind whose subagent had this agent id: a report the subagent gave after a SendMessage continuation is that session's next turn, so it supersedes the earlier turn's attention.
-    static Optional<Review> continued(xr.state.History h, String agent, Kind.Name name) throws IOException {
+    /// The session and turn one `xr record` appended.
+    record Recorded(ReviewId id, TurnNo turn) {}
+
+    /// The latest recorded session whose subagent had this agent id, for the same orchestrator, kind, model, project and plan file: a report the subagent gave after a SendMessage continuation is that session's next turn, so it supersedes the earlier turn's attention. A report that differs in any of these is a session of its own, so evidence checks and calibration never read another report's metadata.
+    static Optional<Review> continued(xr.state.History h, String agent, Kind kind, String model, java.nio.file.Path project, Optional<String> orchestrator) throws IOException {
         Review found = null;
         for (var r : h.reviews().values()) {
-            if (r.harness().id() != HarnessName.CC_SUBAGENT || r.kind().name() != name) continue;
+            if (r.harness().id() != HarnessName.CC_SUBAGENT || r.kind().name() != kind.name() || !r.model().equals(model) || !r.project().equals(project)) continue;
+            if (!planPath(r.kind()).equals(planPath(kind))) continue;
+            var opened = h.events().stream().filter(e -> e instanceof Event.Launch l && l.id().equals(r.id()) && l.turn().isFirst()).map(Event.Launch.class::cast).findFirst();
+            if (opened.isEmpty() || !opened.get().orchestrator().equals(orchestrator)) continue;
             var file = r.runDir().resolve("agent-id");
             if (Files.exists(file) && Files.readString(file).strip().equals(agent)) found = r;
         }
         return Optional.ofNullable(found);
+    }
+
+    private static Optional<java.nio.file.Path> planPath(Kind kind) {
+        return kind instanceof Kind.Plan p ? Optional.of(p.spec().path()) : Optional.empty();
     }
 }

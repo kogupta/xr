@@ -89,7 +89,7 @@ public final class Commands {
                   xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir>
                            [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->
                                              a Claude Code subagent's final report as a session of one ended turn (exit as wait)
-                  xr template handoff|advisor|subagent [--kind review|plan|impl] [--title <t>]   a brief template to fill in
+                  xr template handoff|advisor|subagent [--kind review|plan|impl] [--plan <abs file>] [--title <t>]   a brief to fill in
                   xr tail [<id>] [--limit 20]               the latest turn's tool calls and messages, one line each
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief

@@ -203,7 +203,7 @@ public final class Profiles {
         for (var p : profiles) {
             var calib = figures(p, rows).map(x -> "findings=" + x.findings() + " evidence=" + x.verified() + "/" + x.checked() + " indep=" + x.independentAccepted() + "/"
                     + x.independentRejected() + " prec=" + x.precision().map(d -> String.format("%.2f", d)).orElse("n<" + Calibration.MIN_LABELS)).orElse("no findings recorded");
-            System.out.printf("%-14s %-34s %-7s %-16s %s%n", p.name(), p.model(), p.thinking().map(Effort::key).orElse("-"), String.join(",", p.kindKeys()), calib);
+            System.out.printf("%-16s %-34s %-7s %-16s %s%n", p.name(), p.model(), p.thinking().map(Effort::key).orElse("-"), String.join(",", p.kindKeys()), calib);
             if (!p.notes().isBlank()) IO.println("  " + p.notes());
         }
     }

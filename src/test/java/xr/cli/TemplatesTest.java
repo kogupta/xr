@@ -47,6 +47,12 @@ class TemplatesTest {
         assertEquals(2, xr.run("template", "subagent", "--kind", "chore").exit());
         assertEquals(2, xr.run("template", "handoff", "--kind", "review").exit());
         assertEquals(2, xr.run("template", "nope").exit());
-        assertEquals(Templates.marker(Kind.Name.PLAN), "<xr-envelope-contract kind=\"plan\"/>");
+        var plan = java.nio.file.Files.writeString(home.resolve("PLAN.md"), "# plan\n");
+        var planned = xr.run("template", "subagent", "--kind", "plan", "--plan", plan.toString());
+        assertEquals(0, planned.exit(), planned.err());
+        assertTrue(planned.out().strip().endsWith("<xr-envelope-contract kind=\"plan\" plan=\"" + plan + "\"/>"), planned.out());
+        assertEquals(2, xr.run("template", "subagent", "--kind", "plan").exit());
+        assertEquals(2, xr.run("template", "subagent", "--kind", "review", "--plan", plan.toString()).exit());
+        assertEquals("<xr-envelope-contract kind=\"review\"/>", Templates.marker(Kind.Name.REVIEW, java.util.Optional.empty()));
     }
 }

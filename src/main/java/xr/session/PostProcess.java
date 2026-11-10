@@ -34,6 +34,11 @@ public final class PostProcess {
     }
 
     public static Finish finish(Review review, TurnNo n, TurnFile spec, int exit, boolean killed) throws IOException, InterruptedException {
+        return finish(review, n, spec.planSha256(), exit, killed);
+    }
+
+    /// The decision for a turn whose plan file had sha-256 `planSha` at launch (a plan turn); `xr record` decides a recorded subagent report the same way.
+    public static Finish finish(Review review, TurnNo n, Optional<String> planSha, int exit, boolean killed) throws IOException, InterruptedException {
         var result = review.harness().parse(review.runDir(), n.value());
         var session = result.sessionId().map(SessionId::new);
         if (killed) return new Finish(TurnStatus.TIMEOUT, exit, session, Optional.empty(), Optional.empty(), Optional.empty());
@@ -43,7 +48,7 @@ public final class PostProcess {
         }
         var reading = Envelope.read(result, review.kind().expect());
         var verdict = review.kind().expect() == Envelope.Expect.VERDICT
-                ? PlanRounds.verdictEvent(review, n, reading, spec.planSha256(), Instant.now()) : Optional.<Event.Verdict>empty();
+                ? PlanRounds.verdictEvent(review, n, reading, planSha, Instant.now()) : Optional.<Event.Verdict>empty();
         return switch (reading) {
             case Envelope.Reading.Malformed m -> new Finish(TurnStatus.MALFORMED, exit, session, Optional.empty(), verdict, Optional.empty());
             case Envelope.Reading.Valid(var envelope) -> {

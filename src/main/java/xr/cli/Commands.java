@@ -20,11 +20,14 @@ import xr.plan.Outcome;
 import xr.plan.MalformedVerdict;
 import xr.plan.PlanSpec;
 import xr.plan.PlanVerdict;
+import xr.session.Attention;
 import xr.session.Kind;
 import xr.session.Launcher;
+import xr.session.Observer;
 import xr.session.Review;
 import xr.session.Reviews;
 import xr.session.TurnSpec;
+import xr.session.Waiter;
 import xr.state.AgentRef;
 import xr.state.Event;
 import xr.state.EventCodec;
@@ -76,7 +79,10 @@ public final class Commands {
                            Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
                            finding: `F1: accepted|rejected|superseded - <reason>`
                   xr verdict-check <file>                    the verdict of a saved final answer (exit 0, 3, 4 or 5)
-                  xr envelope-check <file> --kind plan|review|impl|chore   a saved final answer against the envelope rules (exit 0 or 5)
+                  xr envelope-check <file | -> --kind plan|review|impl|chore   a saved final answer (or stdin) against the envelope rules (exit 0 or 5)
+                  xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir>
+                           [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->
+                                             a Claude Code subagent's final report as a session of one ended turn (exit as wait)
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
@@ -99,7 +105,7 @@ public final class Commands {
                   11 worker blocked, 12 lost or cancelled, 13 stalled, 14 wait timeout, 70 internal error, 124 max-time
                   xr status [<review-id>]
                   xr result [<review-id>] [--turn N]
-                  xr list
+                  xr list [--json [--orchestrator <claude session id>] [--attention]]   --json: state, attention and next command per session
                   xr label <review-id> --source <harness:model> F1=accept:verified F2=reject:unverified ...
                                              an agent's judgement of a plan or code review's findings; basis verified (re-checked
                                              the cited code), outcome or unverified; the reviewer's own model may not label
@@ -342,6 +348,26 @@ public final class Commands {
         IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.stateKey() + ")" : text);
     }
 
+    /// `xr list [--json [--orchestrator <claude session id>] [--attention]]`. The text form is one line per session, as before; `--json` records lost turns first (one `systemctl show` for the open turns), then prints a JSON array with each session's latest state, what it needs (`attention`: question, blocked, failed, stalled or lost) and the command to run next. `--orchestrator` keeps the sessions that Claude Code session launched, `--attention` those that need attention.
+    public static void list(Flags f) throws IOException, InterruptedException {
+        if (f.get("json").isEmpty()) {
+            if (f.get("orchestrator").isPresent() || f.get("attention").isPresent()) throw new UserError("--orchestrator and --attention go with --json");
+            list();
+            return;
+        }
+        Observer.sweepAll(Reviews.LOG, Turns.units());
+        var h = Reviews.LOG.read();
+        var now = java.time.Instant.now();
+        var out = new ArrayList<Object>();
+        for (var r : h.reviews().values()) {
+            var m = Attention.json(h, r, Waiter.STALL, now);
+            if (f.get("orchestrator").isPresent() && !f.get("orchestrator").get().equals(m.get("orchestrator"))) continue;
+            if (f.get("attention").isPresent() && m.get("attention") == null) continue;
+            out.add(m);
+        }
+        IO.println(Json.write(out));
+    }
+
     public static void list() throws IOException {
         for (var r : Reviews.all().values()) {
             var last = r.turns().getLast();
@@ -405,7 +431,7 @@ public final class Commands {
         IO.println("  plus accepted findings whose cited lines a later commit changed (--outcome <git repo>). Label: xr label <id> --source <harness:model> F1=accept:verified.");
     }
 
-    /// `xr envelope-check <file> --kind plan|review|impl|chore`: a saved final answer read with the envelope rules of that kind. Exit 0 valid, 5 malformed.
+    /// `xr envelope-check <file | -> --kind plan|review|impl|chore`: a saved final answer (or stdin) read with the envelope rules of that kind. Exit 0 valid, 5 malformed.
     public static int envelopeCheck(Flags f) throws IOException {
         if (f.positional().size() != 1) throw new UserError("envelope-check takes one file");
         var kindKey = f.required("kind", "plan, review, impl or chore");
@@ -413,10 +439,17 @@ public final class Commands {
             case PLAN, REVIEW -> Envelope.Expect.VERDICT;
             case IMPL, CHORE -> Envelope.Expect.REPORT;
         };
-        var path = Path.of(f.positional().getFirst());
-        if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
+        var arg = f.positional().getFirst();
+        String text;
+        if (arg.equals("-")) {
+            text = new String(System.in.readAllBytes(), UTF_8);
+        } else {
+            var path = Path.of(arg);
+            if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
+            text = Files.readString(path);
+        }
         try {
-            var e = Envelope.parse(Files.readString(path), expect);
+            var e = Envelope.parse(text, expect);
             IO.println(e.status().key() + "  " + e.summary());
             return ExitCode.OK.code;
         } catch (MalformedEnvelope e) {

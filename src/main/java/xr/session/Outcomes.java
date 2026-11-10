@@ -113,6 +113,7 @@ public final class Outcomes {
 
     static Optional<String> next(History h, Review r, Turn t, boolean stalled, Optional<Envelope> envelope) {
         if (stalled) return Optional.of("xr status " + r.id() + ", or xr cancel " + r.id());
+        if (r.harness().id() == HarnessName.CC_SUBAGENT) return Optional.empty(); // a recorded subagent report: the orchestrator answers the subagent itself
         return switch (t.phase()) {
             case LOST -> Optional.of((t.progress().harnessExit().isPresent() ? "xr recover --finish " + r.id() + ", or " : "") + "xr recover --resume " + r.id());
             case CANCELLED -> Optional.of("xr recover --resume " + r.id());

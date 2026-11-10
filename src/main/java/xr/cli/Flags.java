@@ -8,7 +8,7 @@ import java.util.Optional;
 
 public record Flags(Map<String, String> named, List<String> positional) {
     /// Flags that take no value: their presence is the value "true".
-    static final List<String> SWITCHES = List.of("json", "refresh", "detach", "reset-breaker", "any", "all");
+    static final List<String> SWITCHES = List.of("json", "refresh", "detach", "reset-breaker", "any", "all", "attention");
 
     /// `allowed` are the flags this command takes; any other `--flag` is an error, so a typo never passes as an unused flag.
     public static Flags parse(List<String> args, String... allowed) {

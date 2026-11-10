@@ -47,6 +47,11 @@ public final class Launcher {
         return p == null || p.isBlank() ? "xr" : p;
     }
 
+    /// The Claude Code session that runs this xr, from CLAUDE_CODE_SESSION_ID (set in its Bash tool's environment): recorded in each launch, so `xr list --json` can tell an orchestrator its own sessions.
+    public static Optional<String> orchestrator() {
+        return Optional.ofNullable(System.getenv("CLAUDE_CODE_SESSION_ID")).map(String::strip).filter(s -> !s.isEmpty());
+    }
+
     public static String unitName(ReviewId id, TurnNo n) {
         return unitPrefix() + "-" + id + "-t" + n + ".service";
     }
@@ -91,6 +96,9 @@ public final class Launcher {
             if (req.idem().isPresent()) {
                 var replay = replay(tx.history(), req.idem().get());
                 if (replay.isPresent()) return replay;
+            }
+            if (req.harness() == HarnessName.CC_SUBAGENT) {
+                throw new UserError("a cc-subagent session is a recorded Claude Code subagent report (xr record); xr cannot run a turn of it");
             }
             Observer.sweepAll(log, units);
             var h = tx.history();
@@ -157,7 +165,8 @@ public final class Launcher {
         };
         var opening = n.isFirst()
                 ? Optional.of(new Event.Opening(review.kind(), review.model(), review.project(), review.title(), runDir)) : Optional.<Event.Opening>empty();
-        var launch = new Event.Launch(review.id(), n, Instant.now(), unit, specPath, Chore.sha256(specBytes), idem, newSession, settings, review.addDirs(), opening);
+        var launch = new Event.Launch(review.id(), n, Instant.now(), unit, specPath, Chore.sha256(specBytes), idem, newSession, settings, review.addDirs(), opening,
+                orchestrator());
         var events = new ArrayList<Event>(before);
         events.add(launch);
         events.addAll(prepared.after());

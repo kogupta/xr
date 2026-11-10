@@ -97,9 +97,9 @@ public sealed interface Event {
         }
     }
 
-    /// `ev: launch`, a turn reserved and its unit about to start: written inside the launch transaction before `systemd-run`, so the unit name is the turn's durable launch identity. `spec` is `turn-<n>-spec.json` with its sha-256; `harnessSession` is the conversation id xr chose itself (claude's `--session-id`). The launch of turn 1 opens the session ([Opening]); `settings` and `addDirs` are the turn's, as a legacy `start` carried them.
+    /// `ev: launch`, a turn reserved and its unit about to start: written inside the launch transaction before `systemd-run`, so the unit name is the turn's durable launch identity. `spec` is `turn-<n>-spec.json` with its sha-256; `harnessSession` is the conversation id xr chose itself (claude's `--session-id`). The launch of turn 1 opens the session ([Opening]); `settings` and `addDirs` are the turn's, as a legacy `start` carried them. `orchestrator` is the Claude Code session that launched it (CLAUDE_CODE_SESSION_ID), absent in launches written before 2026-11-10 and outside Claude Code.
     record Launch(ReviewId id, TurnNo turn, Instant ts, String unit, Path spec, String specSha256, Optional<Idem> idem, Optional<SessionId> harnessSession,
-                  TurnSettings settings, List<Path> addDirs, Optional<Opening> opening) implements Event {
+                  TurnSettings settings, List<Path> addDirs, Optional<Opening> opening, Optional<String> orchestrator) implements Event {
         public Launch {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(turn, "turn");
@@ -116,6 +116,7 @@ public sealed interface Event {
                 throw new IllegalArgumentException(turn.isFirst() ? "the launch of turn 1 does not open the session" : "only the launch of turn 1 opens a session, not turn " + turn);
             }
             opening.ifPresent(o -> settingsFit(o.kind(), settings));
+            Objects.requireNonNull(orchestrator, "orchestrator");
         }
     }
 

@@ -11,10 +11,12 @@ import java.util.Optional;
 public enum HarnessName {
     OMP, AGY, CODEX, CLAUDE, ZCODE,
     /// the scripted test harness (`fake:<abs script.json>`), accepted on the command line only with XR_FAKE_HARNESS=1
-    FAKE;
+    FAKE,
+    /// a Claude Code subagent whose final report `xr record` recorded; xr never runs it
+    CC_SUBAGENT;
 
     public String key() {
-        return name().toLowerCase(Locale.ROOT);
+        return name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
     public static List<String> keys() {
@@ -37,6 +39,7 @@ public enum HarnessName {
             case CLAUDE -> new Claude();
             case ZCODE -> new Zcode();
             case FAKE -> new Fake();
+            case CC_SUBAGENT -> new CcSubagent();
         };
     }
 
@@ -48,6 +51,7 @@ public enum HarnessName {
             case Claude c -> CLAUDE;
             case Zcode z -> ZCODE;
             case Fake f -> FAKE;
+            case CcSubagent c -> CC_SUBAGENT;
         };
     }
 }

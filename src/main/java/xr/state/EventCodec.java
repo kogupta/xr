@@ -119,6 +119,7 @@ public final class EventCodec {
                 m.put("addDirs", l.addDirs().stream().map(Path::toString).toList());
                 putSettings(m, l.settings());
                 l.opening().ifPresent(o -> putOpening(m, o));
+                l.orchestrator().ifPresent(s -> m.put("orchestrator", s));
             }
             case Event.Started s -> {
                 head(m, "start", s.id(), Optional.of(s.turn()));
@@ -259,7 +260,7 @@ public final class EventCodec {
         var head = head(o, turn);
         Optional<Event.Idem> idem = o.get("idem") instanceof Json.Obj i ? Optional.of(new Event.Idem(str(i, "key"), str(i, "identity"))) : Optional.empty();
         return new Event.Launch(id(o), turn, instant(o, "ts"), str(o, "unit"), path(o, "spec"), str(o, "specSha256"), idem,
-                optStr(o, "harnessSession").map(SessionId::new), head.settings(), addDirs(o).orElse(List.of()), head.opening());
+                optStr(o, "harnessSession").map(SessionId::new), head.settings(), addDirs(o).orElse(List.of()), head.opening(), optStr(o, "orchestrator"));
     }
 
     private static Event.Started started(Json.Obj o) {

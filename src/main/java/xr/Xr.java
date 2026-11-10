@@ -2,6 +2,7 @@ package xr;
 
 import xr.cli.ExitCode;
 import xr.cli.Flags;
+import xr.cli.Record;
 import xr.cli.Turns;
 import xr.cli.UserError;
 import xr.harness.AgyModels;
@@ -43,10 +44,8 @@ public final class Xr {
                 case "run-turn" -> System.exit(Turns.runTurn(Flags.parse(rest)));
                 case "status" -> status(Flags.parse(rest));
                 case "result" -> result(Flags.parse(rest, "turn", "json"));
-                case "list" -> {
-                    Flags.parse(rest);
-                    list();
-                }
+                case "list" -> list(Flags.parse(rest, "json", "orchestrator", "attention"));
+                case "record" -> System.exit(Record.record(Flags.parse(rest, "harness", "model", "thinking", "kind", "title", "project", "plan", "agent")));
                 case "verdict-check" -> System.exit(verdictCheck(Flags.parse(rest)));
                 case "envelope-check" -> System.exit(envelopeCheck(Flags.parse(rest, "kind")));
                 case "label" -> label(Flags.parse(rest, "source"));

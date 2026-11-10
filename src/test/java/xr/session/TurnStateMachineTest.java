@@ -81,7 +81,8 @@ class TurnStateMachineTest {
 
     static Event.Launch launch() {
         return new Event.Launch(ID, N, T, "xr-r1-t1.service", Path.of("/r/turn-1-spec.json"), "0".repeat(64), Optional.empty(), Optional.empty(),
-                new Event.TurnSettings.Chore(), List.of(), Optional.of(new Event.Opening(new Kind.Chore(), "m", Path.of("/p"), "t", Path.of("/r"))));
+                new Event.TurnSettings.Chore(), List.of(), Optional.of(new Event.Opening(new Kind.Chore(), "m", Path.of("/p"), "t", Path.of("/r"))),
+                Optional.empty());
     }
 
     @Test

@@ -16,9 +16,13 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 - `xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]`: block until turns settle.
 - `xr cancel <id>`: stop the latest turn.
 - `xr recover [--finish <id> | --resume <id>]`: record lost turns and list what to continue; finish or resume one.
-- `xr list`, `xr status <id>` and `xr result <id>`: inspect sessions and their output.
+- `xr list [--json [--orchestrator <claude session id>] [--attention]]`, `xr status <id>`, `xr result <id>` and `xr tail <id> [--limit N]`: inspect sessions and their output.
+- `xr profiles [--json]`: the named model and thinking bundles, with what `xr calib` knows of each (below); `--profile <name>` on `start`, `impl`, `plan`, `chore` and `ask` stands for `--model` and `--thinking`.
+- `xr committee --profiles <a>,<b> --project <abs dir> [--plan <abs file>] <brief.md>`: the same review on two profiles, then one cross-rebuttal round each.
+- `xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir> <report | ->`: record a Claude Code subagent's final report as a session.
+- `xr template handoff|advisor|subagent [--kind review|plan|impl] [--plan <abs file>]`: print a brief template.
 - `xr label <id> --source <harness:model> F1=accept:verified` and `xr calib [--outcome <git repo>]`: label review findings and compare reviewers (below).
-- `xr verdict-check <file>` and `xr envelope-check <file> --kind plan|review|impl|chore`: check a saved final answer.
+- `xr verdict-check <file>` and `xr envelope-check <file | -> --kind plan|review|impl|chore`: check a saved final answer, or one on stdin.
 
 The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). `ask`, `reply` and `recover --resume` also take `--reset-breaker`. Run `xr` without arguments for the full command syntax.
 
@@ -80,6 +84,29 @@ Every turn ends with one JSON object, as structured output (codex `--output-sche
 
 When a turn ends with questions, `xr reply <id> Q1="..." Q2=@file` must answer each open question exactly once; a missing, unknown, duplicate or empty answer, a stale `--turn N`, or a session with no open question is refused before anything is written. The reply records the answers and launches the next turn in one decision, with the message `<xr-message kind="answer" session="<id>" turn="<n>"><answer id="Q1">...</answer></xr-message>`. `xr ask` on a session whose latest turn asked is refused. An `xr ask` message reaches the worker XML-escaped as `<xr-message kind="follow-up" session="<id>" turn="<n>">...</xr-message>`, where `n` is the turn it follows. Question ids are letters, digits, `.`, `_` and `-`, starting with a letter or digit, so each fits a `Q1=` argument.
 
+## Profiles
+
+`${XDG_CONFIG_HOME:-~/.config}/xr/profiles.json` names bundles of a model, a thinking level and the kinds each is for, with notes on when to use it:
+
+```json
+{"profiles": [{"name": "review", "model": "codex:gpt-6.1-sol", "thinking": "medium", "kinds": ["review"], "notes": "default code reviewer"},
+              {"name": "chore", "model": "agy:gemini-3.8-flash-medium", "thinking": null, "kinds": ["chore"], "notes": "agy chores"}]}
+```
+
+`model` is `<harness>:<model>`; a chore profile has no thinking level and no other kind. `--profile <name>` on a launching verb stands for the profile's `--model` and `--thinking`, which xr validates against the live model list as it does typed flags. A typed `--model` or `--thinking` next to `--profile` is a usage error, and so is a kind the profile does not list. On `xr ask` the profile must run the session's own model, since an ask keeps the model; it sets the thinking level. `--idem` hashes the flags as typed, so a replay does not depend on the profile file. `xr profiles` lists each profile with the findings, evidence check, independent labels and precision `xr calib` has for its harness, model and kinds, summed over effort levels. The peer-guard mod asks for model and effort before a launch with a raw `--model` or `--thinking`, and not before one that names a profile.
+
+## Claude Code integration
+
+Every launch records the Claude Code session that ran it, from `CLAUDE_CODE_SESSION_ID`, as `orchestrator` in its `launch` event. `xr list --json` prints one object per session with its latest turn's state, `attention` (question, blocked, failed for failed, harness-failed, launch-failed, malformed or timeout, stalled, lost; null when it needs nothing) and `next`, the command to run; it records lost turns first. `--orchestrator <id>` keeps the sessions one Claude Code session launched, `--attention` those that need attention. Its stall check is one-shot: a running turn of a streaming harness whose log and `.err` have not changed for the stall window since its start. The xr-bridge mod (dotfiles `home_dir/.claude/mods/xr-bridge`) runs it after each turn and shows a band above the prompt when a session of this Claude Code session needs attention.
+
+A Claude Code subagent is a participant like any harness. `xr template subagent --kind review` prints a brief whose output contract is the envelope of that kind and which ends with the marker `<xr-envelope-contract kind="review"/>` (`kind="plan" plan="<file>"` for a plan review). For an Agent call whose prompt holds the marker, xr-bridge checks the subagent's final report with `xr envelope-check -` and records it with `xr record --harness cc-subagent`, which appends a session of one ended turn (a `launch` with unit `cc-subagent`, the verdict of a review or plan, the `end` with the envelope's status) read with the envelope rules of its kind. So `xr list`, `result`, `status`, `tail`, `calib` and `label` cover subagents; xr refuses to run a turn of such a session, and its questions go back to the subagent through SendMessage. On a malformed report the mod tells the orchestrator what was wrong.
+
+`xr template handoff` prints a zero-context brief (task, context, relevant files, current state, what was tried, decisions, acceptance criteria, constraints; investigate-only means do not edit), and `xr template advisor` the analysis-only suffix for an opinion from another model family.
+
+`xr committee --profiles <a>,<b>` launches the same review brief (a plan review with `--plan`) on two profiles, detached, under `--idem` keys of the committee. When both have ended done with REVISE or BLOCKED, each gets the other's verdict as a follow-up for one cross-rebuttal round; two AGREE verdicts end it at once. It prints both final verdicts and exits 0 when both are AGREE, else with the first non-zero code in profile order (a turn that did not end done gives its own code, REVISE 3, BLOCKED 4). Two profiles in one harness need two slots, which it checks before launching. It blocks until both rounds end, so run it as a background command.
+
+`xr tail [<id>] [--limit 20]` prints the last tool calls and assistant messages of the latest turn, one line each (`tool  <call>`, `say   <text>`), read by the harness's own parser: claude's stream-json, codex's items, the omp and agy event log; zcode and recorded subagents give their final text.
+
 ## Concurrency
 
 A session runs one turn at a time: a launch is refused (exit 2) while the session's latest turn is not terminal. Each harness has slots, one by default; `${XDG_CONFIG_HOME:-~/.config}/xr/slots.properties` raises them (`codex=2`), and agy always has one (its terms ask for human-paced use). A slot is held from a turn's `launch` to its terminal event, across detached launches and xr processes; a turn whose supervisor died frees its slot once an observer records `lost`. A launch over capacity is refused and names the turns that hold the slots. Turns started before units count while their process is alive.
@@ -134,7 +161,7 @@ Evidence cites `path:line` and quotes the code there. When xr records a verdict,
 
 ## Event log
 
-`reviews.jsonl` holds one JSON object per line: `launch`, `start`, `harness-exit` and `end` per turn, `lost` and `cancel` when they happen, `verdict` per review or plan round, `dispositions` with the `xr ask` that answers a round, `answer` with the `xr reply` that answers a turn's questions, `breaker-reset`, and `label`. A decision of several events (an answer and its launch, a verdict and its end) is one `{"ev":"batch","events":[...]}` line, so it is in the log completely or not at all. Every shape xr has written still reads: a `start` without a `launch` is a turn from before units, whose liveness is its pid, and an `end` without `status` is done for exit 0 and failed otherwise. A line that does not parse, or does not fit its session (a later turn with no turn-1 start, an agent turn in a chore, a transition the turn state machine does not allow), is skipped, and every command that reads the log prints one warning with the count and the first line numbers. An unterminated last line is a write in progress and is ignored without a warning.
+`reviews.jsonl` holds one JSON object per line: `launch` (with `orchestrator` since 2026-11-10), `start`, `harness-exit` and `end` per turn, `lost` and `cancel` when they happen, `verdict` per review or plan round, `dispositions` with the `xr ask` that answers a round, `answer` with the `xr reply` that answers a turn's questions, `breaker-reset`, and `label`. A decision of several events (an answer and its launch, a verdict and its end) is one `{"ev":"batch","events":[...]}` line, so it is in the log completely or not at all. Every shape xr has written still reads: a `start` without a `launch` is a turn from before units, whose liveness is its pid, and an `end` without `status` is done for exit 0 and failed otherwise. A line that does not parse, or does not fit its session (a later turn with no turn-1 start, an agent turn in a chore, a transition the turn state machine does not allow), is skipped, and every command that reads the log prints one warning with the count and the first line numbers. An unterminated last line is a write in progress and is ignored without a warning.
 
 ## IDE navigation
 

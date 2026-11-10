@@ -77,7 +77,7 @@ class StateLogTest {
         assertEquals(1, history.skipped().size());
         assertEquals(List.of(), history.verdicts(ReviewId.of("r1")), "no verdict from the torn batch");
         var turn = history.find(Optional.of("r1")).turns().getFirst();
-        assertInstanceOf(xr.session.Turn.State.Running.class, turn.state(), "the turn stays unended");
+        assertEquals(Optional.empty(), turn.end(), "the turn stays unended");
     }
 
     @Test

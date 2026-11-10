@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static xr.process.Processes.exec;
 
@@ -106,7 +107,7 @@ public record Chore(List<String> files, String acceptance) {
             proc.descendants().forEach(ProcessHandle::destroyForcibly);
             proc.destroyForcibly();
             ok = false;
-            acc = "FAIL acceptance timed out after " + ACCEPTANCE_TIMEOUT.toMinutes() + "m";
+            acc = "FAIL acceptance timed out after " + ACCEPTANCE_TIMEOUT.toSeconds() + "s";
         } else if (proc.exitValue() != 0) {
             ok = false;
             acc = "FAIL acceptance exit " + proc.exitValue();
@@ -161,5 +162,7 @@ public record Chore(List<String> files, String acceptance) {
         return sha.length() > 10 ? sha.substring(0, 10) : sha;
     }
 
-    private static final Duration ACCEPTANCE_TIMEOUT = Duration.ofMinutes(10);
+    /// How long the acceptance command may run. XR_ACCEPTANCE_TIMEOUT_S (tests) replaces it.
+    public static final Duration ACCEPTANCE_TIMEOUT = Optional.ofNullable(System.getenv("XR_ACCEPTANCE_TIMEOUT_S")).filter(s -> !s.isBlank())
+            .map(s -> Duration.ofSeconds(Long.parseLong(s.strip()))).orElse(Duration.ofMinutes(10));
 }

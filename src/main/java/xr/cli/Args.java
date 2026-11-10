@@ -50,7 +50,7 @@ public final class Args {
 
     static final Duration MAX_TIME_LIMIT = Duration.ofHours(1000);
 
-    static TurnNo turnNumber(String value) {
+    public static TurnNo turnNumber(String value) {
         try {
             return new TurnNo(Integer.parseInt(value));
         } catch (IllegalArgumentException e) {

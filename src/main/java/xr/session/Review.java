@@ -11,8 +11,9 @@ import java.util.Optional;
 /// One session and its turns: a review, impl or plan session in omp, codex, claude or zcode, or a chore in agy. `session` is the harness's session id, known after the first turn ends. [xr.state.History] folds it from the event log.
 public record Review(ReviewId id, Kind kind, String model, Path project, List<Path> addDirs, String title, Path runDir, Optional<SessionId> session,
                      List<Turn> turns) {
-    public boolean running() {
-        return !turns.isEmpty() && turns.getLast().status() == Turn.Status.RUNNING;
+    /// The latest turn, which every launch waits for: a session runs one turn at a time.
+    public Turn latest() {
+        return turns.getLast();
     }
 
     /// The CLI that runs this session.

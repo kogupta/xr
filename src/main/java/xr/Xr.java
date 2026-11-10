@@ -2,6 +2,7 @@ package xr;
 
 import xr.cli.ExitCode;
 import xr.cli.Flags;
+import xr.cli.Turns;
 import xr.cli.UserError;
 import xr.harness.AgyModels;
 import xr.model.ModelCache;
@@ -29,12 +30,17 @@ public final class Xr {
                 case "start" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.REVIEW));
                 case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.IMPL));
                 case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan"), Kind.Name.PLAN));
-                case "chore" -> System.exit(chore(Flags.parse(rest, "model", "project", "title", "max-time")));
+                case "chore" -> System.exit(chore(Flags.parse(rest, "model", "project", "title", "max-time", "detach", "json", "idem")));
                 case "agy-models" -> {
                     if (Flags.parse(rest, "refresh").get("refresh").isPresent()) ModelCache.expire("agy");
                     AgyModels.load().forEach(System.out::println);
                 }
-                case "ask" -> System.exit(ask(Flags.parse(rest, "thinking", "add-dir", "max-time", "ide")));
+                case "ask" -> System.exit(ask(Flags.parse(rest, "thinking", "add-dir", "max-time", "ide", "detach", "json", "idem", "reset-breaker")));
+                case "reply" -> System.exit(Turns.reply(Flags.parse(rest, "turn", "max-time", "detach", "json", "idem", "reset-breaker")));
+                case "wait" -> System.exit(Turns.wait(Flags.parse(rest, "for", "any", "all", "timeout", "stall", "json")));
+                case "cancel" -> System.exit(Turns.cancel(Flags.parse(rest)));
+                case "recover" -> System.exit(Turns.recover(Flags.parse(rest, "finish", "resume", "max-time", "detach", "json", "idem", "reset-breaker")));
+                case "run-turn" -> System.exit(Turns.runTurn(Flags.parse(rest)));
                 case "status" -> status(Flags.parse(rest));
                 case "result" -> result(Flags.parse(rest, "turn", "json"));
                 case "list" -> {

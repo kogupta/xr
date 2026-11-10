@@ -1,0 +1,8 @@
+exit=0
+impl     r-impl  impl one
+model    openai-codex/gpt-6.1-sol  thinking=low
+project  __STATE__/proj
+session  omp-1
+turn     1  state=failed  elapsed=1800s
+tools    1 calls  last: bash
+log      __STATE__/xr/runs/r-impl/turn-1.jsonl

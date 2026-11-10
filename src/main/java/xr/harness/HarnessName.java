@@ -9,7 +9,9 @@ import java.util.Optional;
 
 /// The harness names as `--model` prefixes, `--source` values and the event log spell them.
 public enum HarnessName {
-    OMP, AGY, CODEX, CLAUDE, ZCODE;
+    OMP, AGY, CODEX, CLAUDE, ZCODE,
+    /// the scripted test harness (`fake:<abs script.json>`), accepted on the command line only with XR_FAKE_HARNESS=1
+    FAKE;
 
     public String key() {
         return name().toLowerCase(Locale.ROOT);
@@ -34,6 +36,7 @@ public enum HarnessName {
             case CODEX -> new Codex();
             case CLAUDE -> new Claude();
             case ZCODE -> new Zcode();
+            case FAKE -> new Fake();
         };
     }
 
@@ -44,6 +47,7 @@ public enum HarnessName {
             case Codex c -> CODEX;
             case Claude c -> CLAUDE;
             case Zcode z -> ZCODE;
+            case Fake f -> FAKE;
         };
     }
 }

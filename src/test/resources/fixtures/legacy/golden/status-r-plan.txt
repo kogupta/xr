@@ -1,0 +1,10 @@
+exit=0
+plan     r-plan  plan one
+model    opus  thinking=high
+project  __STATE__/proj
+session  cl-1
+turn     2  state=done  elapsed=360s
+round    2  last=AGREE  open=-
+nav      semantic=0 text=0
+tools    0 calls
+log      __STATE__/xr/runs/r-plan/turn-2.jsonl

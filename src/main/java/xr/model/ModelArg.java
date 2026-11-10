@@ -1,6 +1,9 @@
 package xr.model;
 
 import xr.cli.UserError;
+import xr.harness.Agy;
+import xr.harness.ChoreHarness;
+import xr.harness.Fake;
 import xr.harness.HarnessName;
 import xr.harness.Omp;
 import xr.harness.SessionHarness;
@@ -48,15 +51,23 @@ public sealed interface ModelArg {
             case Bare b -> new Omp();
             case Prefixed p -> SessionHarness.named(p.harness().key());
         };
+        if (harness instanceof Fake) Fake.check();
         return new ForSession(harness, parsed.model());
     }
 
-    /// The agy model of a chore: a prefix must be `agy:`.
-    static String forChore(String arg) {
+    /// A chore's harness with the model it runs.
+    record ForChore(ChoreHarness harness, String model) {}
+
+    /// The agy model of a chore: a prefix must be `agy:` (or `fake:` in tests).
+    static ForChore forChore(String arg) {
         var parsed = parse(arg);
+        if (parsed instanceof Prefixed(var h, var m) && h == HarnessName.FAKE) {
+            Fake.check();
+            return new ForChore(new Fake(), m);
+        }
         if (parsed instanceof Prefixed(var h, var m) && h != HarnessName.AGY) {
             throw new UserError("--model " + h.key() + ":" + m + " does not match this command; it takes agy: or a bare id");
         }
-        return parsed.model();
+        return new ForChore(new Agy(), parsed.model());
     }
 }

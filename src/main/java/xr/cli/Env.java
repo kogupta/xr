@@ -20,6 +20,20 @@ public final class Env {
         return Path.of(home);
     }
 
+    /// The java that runs this xr: a turn's unit runs `xr run-turn` with the same one.
+    public static String java() {
+        return ProcessHandle.current().info().command().orElse("java");
+    }
+
+    /// The jar (or class directory) this xr runs from.
+    public static String classpath() {
+        try {
+            return Path.of(Env.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        } catch (java.net.URISyntaxException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /// A nudge template or schema from src/main/resources/xr, which the Maven build packages into xr.jar.
     public static String resource(String name) throws IOException {
         try (var in = Env.class.getResourceAsStream("/xr/" + name)) {

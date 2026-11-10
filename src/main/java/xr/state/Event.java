@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 public sealed interface Event {
     ReviewId id();
 
-    /// `ev: start`, a turn's process launched. Turn 1 also carries the [Opening] of the session, and no later turn does.
+    /// `ev: start` as xr wrote it before turns ran as systemd units: a turn's process launched, with its pid as the only liveness. Turn 1 also carries the [Opening] of the session, and no later turn does. A turn that has one is a legacy turn ([xr.session.Turn.Origin.Legacy]).
     record Start(ReviewId id, TurnNo turn, Instant ts, long pid, Optional<Instant> pidStart, Path log, Optional<List<Path>> addDirs, TurnSettings settings,
                  Optional<Opening> opening) implements Event {
         public Start {
@@ -37,14 +37,7 @@ public sealed interface Event {
                 throw new IllegalArgumentException(turn.isFirst() ? "the start of turn 1 names no kind, harness, model, project, title or runDir"
                         : "only the start of turn 1 opens a session, not turn " + turn);
             }
-            opening.ifPresent(o -> {
-                switch (o.kind()) {
-                    case Kind.Chore c when !(settings instanceof TurnSettings.Chore) -> throw new IllegalArgumentException("a chore turn has no thinking or ide");
-                    case Kind.Agent a when !(settings instanceof TurnSettings.Agent(var thinking, var ide) && ide == a.ide()) ->
-                            throw new IllegalArgumentException("the first turn of an agent session runs in the session's ide mode with a thinking level");
-                    default -> { }
-                }
-            });
+            opening.ifPresent(o -> settingsFit(o.kind(), settings));
         }
     }
 
@@ -80,13 +73,137 @@ public sealed interface Event {
         }
     }
 
-    /// `ev: end`, a turn's process exited (or was killed). `session` is the harness's conversation id when the turn reported one.
-    record End(ReviewId id, TurnNo turn, Instant ts, int exit, Optional<SessionId> session) implements Event {
+    /// `ev: end`, the terminal state of a turn, appended by its supervisor (`xr run-turn`) after post-processing, or by the launcher when `systemd-run` failed (status launch-failed). `exit` is the harness's own exit code (124 when xr killed it at its time limit, `systemd-run`'s code for launch-failed); `session` is the harness's conversation id when the turn reported one; `envelope` is the saved `turn-<n>-envelope.json`. `recovered` marks the end `xr recover --finish` appends after a `lost`, the one transition allowed after it.
+    ///
+    /// Events written before turns ran as units have no `status`: exit 0 reads as done, anything else as failed ([#status]).
+    record End(ReviewId id, TurnNo turn, Instant ts, int exit, Optional<SessionId> session, Optional<TurnStatus> recordedStatus, Optional<Path> envelope,
+               boolean recovered) implements Event {
         public End {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(turn, "turn");
             Objects.requireNonNull(ts, "ts");
             Objects.requireNonNull(session, "session");
+            Objects.requireNonNull(recordedStatus, "recordedStatus");
+            Objects.requireNonNull(envelope, "envelope");
+        }
+
+        /// A legacy end: the exit code and the session only.
+        public End(ReviewId id, TurnNo turn, Instant ts, int exit, Optional<SessionId> session) {
+            this(id, turn, ts, exit, session, Optional.empty(), Optional.empty(), false);
+        }
+
+        public TurnStatus status() {
+            return recordedStatus.orElse(exit == 0 ? TurnStatus.DONE : TurnStatus.FAILED);
+        }
+    }
+
+    /// `ev: launch`, a turn reserved and its unit about to start: written inside the launch transaction before `systemd-run`, so the unit name is the turn's durable launch identity. `spec` is `turn-<n>-spec.json` with its sha-256; `harnessSession` is the conversation id xr chose itself (claude's `--session-id`). The launch of turn 1 opens the session ([Opening]); `settings` and `addDirs` are the turn's, as a legacy `start` carried them.
+    record Launch(ReviewId id, TurnNo turn, Instant ts, String unit, Path spec, String specSha256, Optional<Idem> idem, Optional<SessionId> harnessSession,
+                  TurnSettings settings, List<Path> addDirs, Optional<Opening> opening) implements Event {
+        public Launch {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(turn, "turn");
+            Objects.requireNonNull(ts, "ts");
+            if (unit == null || unit.isBlank()) throw new IllegalArgumentException("a launch names no unit");
+            Objects.requireNonNull(spec, "spec");
+            if (specSha256 == null || !Verdict.SHA256.matcher(specSha256).matches()) throw new IllegalArgumentException("specSha256 is not a sha-256 hex digest");
+            Objects.requireNonNull(idem, "idem");
+            Objects.requireNonNull(harnessSession, "harnessSession");
+            Objects.requireNonNull(settings, "settings");
+            addDirs = List.copyOf(addDirs);
+            Objects.requireNonNull(opening, "opening");
+            if (opening.isPresent() != turn.isFirst()) {
+                throw new IllegalArgumentException(turn.isFirst() ? "the launch of turn 1 does not open the session" : "only the launch of turn 1 opens a session, not turn " + turn);
+            }
+            opening.ifPresent(o -> settingsFit(o.kind(), settings));
+        }
+    }
+
+    /// An `--idem` key and the sha-256 of the request it was first used for (verb, normalised arguments, brief or message content).
+    record Idem(String key, String identity) {
+        public Idem {
+            if (key == null || key.isBlank()) throw new IllegalArgumentException("an empty idempotency key");
+            if (identity == null || !Verdict.SHA256.matcher(identity).matches()) throw new IllegalArgumentException("an idempotency identity is a sha-256 hex digest");
+        }
+    }
+
+    /// `ev: start` of a launched turn: the supervisor started the harness. `pid` is the harness process, `invocation` the unit's InvocationID.
+    record Started(ReviewId id, TurnNo turn, Instant ts, long pid, String invocation, Path log) implements Event {
+        public Started {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(turn, "turn");
+            Objects.requireNonNull(ts, "ts");
+            Objects.requireNonNull(invocation, "invocation");
+            Objects.requireNonNull(log, "log");
+        }
+    }
+
+    /// `ev: harness-exit`, the harness process ended, before any post-processing. `killed` when xr killed it at its time limit.
+    record HarnessExit(ReviewId id, TurnNo turn, Instant ts, int exit, boolean killed) implements Event {
+        public HarnessExit {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(turn, "turn");
+            Objects.requireNonNull(ts, "ts");
+        }
+    }
+
+    /// `ev: lost`, the turn's unit stopped with no `end`: its supervisor died, or the launcher died before `systemd-run`. `result` and `execMainStatus` are systemd's, when it still had them.
+    record Lost(ReviewId id, TurnNo turn, Instant ts, Optional<String> result, Optional<Integer> execMainStatus) implements Event {
+        public Lost {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(turn, "turn");
+            Objects.requireNonNull(ts, "ts");
+            Objects.requireNonNull(result, "result");
+            Objects.requireNonNull(execMainStatus, "execMainStatus");
+        }
+    }
+
+    /// `ev: cancel`, `xr cancel` asked the turn's unit to stop.
+    record Cancel(ReviewId id, TurnNo turn, Instant ts) implements Event {
+        public Cancel {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(turn, "turn");
+            Objects.requireNonNull(ts, "ts");
+        }
+    }
+
+    /// `ev: answer`, `xr reply` answered every open question of turn `turn` (the turn that asked); it closes them for good. Never empty, one item per question.
+    record Answer(ReviewId id, TurnNo turn, Instant ts, List<AnswerItem> answers, Optional<Idem> idem) implements Event {
+        public Answer {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(turn, "turn");
+            Objects.requireNonNull(ts, "ts");
+            answers = List.copyOf(answers);
+            if (answers.isEmpty()) throw new IllegalArgumentException("an answer event needs at least one answer");
+            if (new HashSet<>(answers.stream().map(AnswerItem::question).toList()).size() != answers.size()) {
+                throw new IllegalArgumentException("a question is answered twice");
+            }
+            Objects.requireNonNull(idem, "idem");
+        }
+    }
+
+    record AnswerItem(xr.envelope.Envelope.QuestionId question, String text) {
+        public AnswerItem {
+            Objects.requireNonNull(question, "question");
+            if (text == null || text.isBlank()) throw new IllegalArgumentException("an empty answer to " + question);
+        }
+    }
+
+    /// `ev: breaker-reset`, `--reset-breaker` cleared the retry breaker of a session: failures before it no longer count.
+    record BreakerReset(ReviewId id, Instant ts) implements Event {
+        public BreakerReset {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(ts, "ts");
+        }
+    }
+
+    /// The settings of a session's first turn must fit its kind: a chore turn has none, an agent turn runs in the session's ide mode with a thinking level.
+    private static void settingsFit(Kind kind, TurnSettings settings) {
+        switch (kind) {
+            case Kind.Chore c when !(settings instanceof TurnSettings.Chore) -> throw new IllegalArgumentException("a chore turn has no thinking or ide");
+            case Kind.Agent a when !(settings instanceof TurnSettings.Agent(var thinking, var ide) && ide == a.ide()) ->
+                    throw new IllegalArgumentException("the first turn of an agent session runs in the session's ide mode with a thinking level");
+            default -> { }
         }
     }
 

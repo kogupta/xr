@@ -36,19 +36,15 @@ public record StateLog(Path file) {
 
     /// The open transaction: the history as read under the lock, and the appends that record the decision.
     public final class Tx {
-        private History history;
-
-        /// The log as it is under the lock, read on first use and again after each [#append].
+        /// The log as it is under the lock, read again on each call, so it includes what this transaction (or one nested in it) appended.
         public History history() throws IOException {
-            if (history == null) history = History.read(lines());
-            return history;
+            return History.read(lines());
         }
 
         /// One decision: one line, written with one append and forced to disk. Nothing to append is a no-op.
         public void append(List<? extends Event> events) throws IOException {
             if (events.isEmpty()) return;
             write(EventCodec.renderLine(List.copyOf(events)));
-            history = null;
         }
 
         public void append(Event event) throws IOException {

@@ -1,5 +1,6 @@
 package xr.state;
 
+import xr.harness.ChoreHarness;
 import xr.harness.HarnessName;
 import xr.harness.SessionHarness;
 import xr.ide.Ide;
@@ -27,7 +28,7 @@ import java.util.Set;
 
 /// Reads and writes the lines of reviews.jsonl: the one place that knows the JSON shape of an [Event].
 ///
-/// Reading accepts every shape xr has written: `addDirs` as a comma-separated string (before 2026-10-25), a turn-1 start with no `ide` (auto) or no `kind` (review), the dropped plan-loop fields `loop` and `maxRounds`, and verdicts with no `ts` or no `evidenceCheck`. Start, end, dispositions and label events ignore fields they do not know; a verdict must match plan-verdict.schema.json plus the event fields. Anything else is an [IllegalArgumentException] that names the problem, and the caller skips the line (see [History#read]).
+/// Reading accepts every shape xr has written: `addDirs` as a comma-separated string (before 2026-10-25), a turn-1 start with no `ide` (auto) or no `kind` (review), the dropped plan-loop fields `loop` and `maxRounds`, verdicts with no `ts` or no `evidenceCheck`, and ends with no `status`. A `start` with an `invocation` is the supervisor's start of a launched turn ([Event.Started]); one without is a legacy start ([Event.Start]). Start, end, dispositions and label events ignore fields they do not know; a verdict must match plan-verdict.schema.json plus the event fields. Anything else is an [IllegalArgumentException] that names the problem, and the caller skips the line (see [History#read]).
 public final class EventCodec {
     private EventCodec() {}
 
@@ -68,8 +69,17 @@ public final class EventCodec {
         var ev = str(o, "ev");
         try {
             return switch (ev) {
-                case "start" -> start(o);
-                case "end" -> new Event.End(id(o), turn(o), instant(o, "ts"), integer(o, "exit"), optStr(o, "session").map(SessionId::new));
+                case "start" -> o.get("invocation") != null ? started(o) : start(o);
+                case "end" -> new Event.End(id(o), turn(o), instant(o, "ts"), integer(o, "exit"), optStr(o, "session").map(SessionId::new),
+                        optStr(o, "status").map(s -> TurnStatus.of(s).orElseThrow(() -> new IllegalArgumentException("unknown end status '" + s + "'"))),
+                        optStr(o, "envelope").map(Path::of), o.get("recovered") instanceof Json.Bool(var b) && b);
+                case "launch" -> launch(o);
+                case "harness-exit" -> new Event.HarnessExit(id(o), turn(o), instant(o, "ts"), integer(o, "exit"), o.get("killed") instanceof Json.Bool(var b) && b);
+                case "lost" -> new Event.Lost(id(o), turn(o), instant(o, "ts"), optStr(o, "result"),
+                        o.get("execMainStatus") == null ? Optional.empty() : Optional.of(integer(o, "execMainStatus")));
+                case "cancel" -> new Event.Cancel(id(o), turn(o), instant(o, "ts"));
+                case "answer" -> answer(o);
+                case "breaker-reset" -> new Event.BreakerReset(id(o), instant(o, "ts"));
                 case "verdict" -> verdict(o);
                 case "dispositions" -> dispositions(o);
                 case "label" -> label(o);
@@ -95,25 +105,67 @@ public final class EventCodec {
                 s.pidStart().ifPresent(t -> m.put("pidStart", t.toString()));
                 m.put("log", s.log().toString());
                 s.addDirs().ifPresent(d -> m.put("addDirs", d.stream().map(Path::toString).toList()));
-                if (s.settings() instanceof Event.TurnSettings.Agent(var thinking, var ide)) {
-                    m.put("thinking", thinking.key());
-                    m.put("ide", ide.key());
-                }
-                s.opening().ifPresent(o -> {
-                    m.put("model", o.model());
-                    m.put("project", o.project().toString());
-                    m.put("title", o.title());
-                    m.put("runDir", o.runDir().toString());
-                    m.put("kind", o.kind().key());
-                    m.put("harness", o.kind().harness().name());
-                    if (o.kind() instanceof Kind.Plan p) m.put("plan", p.spec().path().toString());
-                });
+                putSettings(m, s.settings());
+                s.opening().ifPresent(o -> putOpening(m, o));
+            }
+            case Event.Launch l -> {
+                head(m, "launch", l.id(), Optional.of(l.turn()));
+                m.put("ts", l.ts().toString());
+                m.put("unit", l.unit());
+                m.put("spec", l.spec().toString());
+                m.put("specSha256", l.specSha256());
+                l.idem().ifPresent(i -> m.put("idem", idem(i)));
+                l.harnessSession().ifPresent(s -> m.put("harnessSession", s.value()));
+                m.put("addDirs", l.addDirs().stream().map(Path::toString).toList());
+                putSettings(m, l.settings());
+                l.opening().ifPresent(o -> putOpening(m, o));
+            }
+            case Event.Started s -> {
+                head(m, "start", s.id(), Optional.of(s.turn()));
+                m.put("ts", s.ts().toString());
+                m.put("pid", s.pid());
+                m.put("invocation", s.invocation());
+                m.put("log", s.log().toString());
+            }
+            case Event.HarnessExit x -> {
+                head(m, "harness-exit", x.id(), Optional.of(x.turn()));
+                m.put("ts", x.ts().toString());
+                m.put("exit", x.exit());
+                m.put("killed", x.killed());
             }
             case Event.End end -> {
                 head(m, "end", end.id(), Optional.of(end.turn()));
                 m.put("ts", end.ts().toString());
+                end.recordedStatus().ifPresent(s -> m.put("status", s.key()));
                 m.put("exit", end.exit());
                 end.session().ifPresent(s -> m.put("session", s.value()));
+                end.envelope().ifPresent(p -> m.put("envelope", p.toString()));
+                if (end.recovered()) m.put("recovered", true);
+            }
+            case Event.Lost l -> {
+                head(m, "lost", l.id(), Optional.of(l.turn()));
+                m.put("ts", l.ts().toString());
+                l.result().ifPresent(r -> m.put("result", r));
+                l.execMainStatus().ifPresent(s -> m.put("execMainStatus", s));
+            }
+            case Event.Cancel c -> {
+                head(m, "cancel", c.id(), Optional.of(c.turn()));
+                m.put("ts", c.ts().toString());
+            }
+            case Event.Answer a -> {
+                head(m, "answer", a.id(), Optional.of(a.turn()));
+                m.put("ts", a.ts().toString());
+                m.put("answers", a.answers().stream().map(i -> {
+                    var im = new LinkedHashMap<String, Object>();
+                    im.put("id", i.question().value());
+                    im.put("text", i.text());
+                    return im;
+                }).toList());
+                a.idem().ifPresent(i -> m.put("idem", idem(i)));
+            }
+            case Event.BreakerReset b -> {
+                head(m, "breaker-reset", b.id(), Optional.empty());
+                m.put("ts", b.ts().toString());
             }
             case Event.Verdict v -> {
                 head(m, "verdict", v.id(), Optional.of(v.turn()));
@@ -162,14 +214,72 @@ public final class EventCodec {
         return m;
     }
 
+    private static void putSettings(Map<String, Object> m, Event.TurnSettings settings) {
+        if (settings instanceof Event.TurnSettings.Agent(var thinking, var ide)) {
+            m.put("thinking", thinking.key());
+            m.put("ide", ide.key());
+        }
+    }
+
+    private static void putOpening(Map<String, Object> m, Event.Opening o) {
+        m.put("model", o.model());
+        m.put("project", o.project().toString());
+        m.put("title", o.title());
+        m.put("runDir", o.runDir().toString());
+        m.put("kind", o.kind().key());
+        m.put("harness", o.kind().harness().name());
+        if (o.kind() instanceof Kind.Plan p) m.put("plan", p.spec().path().toString());
+    }
+
+    private static Map<String, Object> idem(Event.Idem i) {
+        var m = new LinkedHashMap<String, Object>();
+        m.put("key", i.key());
+        m.put("identity", i.identity());
+        return m;
+    }
+
     private static void head(Map<String, Object> m, String ev, ReviewId id, Optional<TurnNo> turn) {
         m.put("ev", ev);
         m.put("id", id.value());
         turn.ifPresent(t -> m.put("turn", t.value()));
     }
 
+    /// The settings of a turn and, for turn 1, the opening of its session, as a start or a launch carries them.
+    record Head(Event.TurnSettings settings, Optional<Event.Opening> opening) {}
+
     private static Event.Start start(Json.Obj o) {
         var turn = turn(o);
+        var head = head(o, turn);
+        return new Event.Start(id(o), turn, instant(o, "ts"), longNum(o, "pid"), optStr(o, "pidStart").map(Instant::parse), path(o, "log"), addDirs(o),
+                head.settings(), head.opening());
+    }
+
+    private static Event.Launch launch(Json.Obj o) {
+        var turn = turn(o);
+        var head = head(o, turn);
+        Optional<Event.Idem> idem = o.get("idem") instanceof Json.Obj i ? Optional.of(new Event.Idem(str(i, "key"), str(i, "identity"))) : Optional.empty();
+        return new Event.Launch(id(o), turn, instant(o, "ts"), str(o, "unit"), path(o, "spec"), str(o, "specSha256"), idem,
+                optStr(o, "harnessSession").map(SessionId::new), head.settings(), addDirs(o).orElse(List.of()), head.opening());
+    }
+
+    private static Event.Started started(Json.Obj o) {
+        return new Event.Started(id(o), turn(o), instant(o, "ts"), longNum(o, "pid"), str(o, "invocation"), path(o, "log"));
+    }
+
+    private static Event.Answer answer(Json.Obj o) {
+        var items = new ArrayList<Event.AnswerItem>();
+        for (var item : objects(o, "answers")) {
+            try {
+                items.add(new Event.AnswerItem(new xr.envelope.Envelope.QuestionId(str(item, "id")), str(item, "text")));
+            } catch (xr.envelope.MalformedEnvelope e) {
+                throw new IllegalArgumentException(e.getMessage());
+            }
+        }
+        Optional<Event.Idem> idem = o.get("idem") instanceof Json.Obj i ? Optional.of(new Event.Idem(str(i, "key"), str(i, "identity"))) : Optional.empty();
+        return new Event.Answer(id(o), turn(o), instant(o, "ts"), items, idem);
+    }
+
+    private static Head head(Json.Obj o, TurnNo turn) {
         var thinking = optStr(o, "thinking").map(t -> Effort.of(t).orElseThrow(() -> new IllegalArgumentException("unknown thinking level '" + t + "'")));
         var ide = optStr(o, "ide").map(EventCodec::ide);
         Optional<Event.Opening> opening = Optional.empty();
@@ -180,9 +290,10 @@ public final class EventCodec {
             var harness = optStr(o, "harness").map(h -> HarnessName.of(h).orElseThrow(() -> new IllegalArgumentException("unknown harness '" + h + "'")));
             Kind kind;
             if (name == Kind.Name.CHORE) {
-                if (harness.isPresent() && harness.get() != HarnessName.AGY) throw new IllegalArgumentException("a chore runs in agy, not " + harness.get().key());
+                var h = harness.orElse(HarnessName.AGY);
+                if (!(h.harness() instanceof ChoreHarness ch)) throw new IllegalArgumentException("a chore runs in agy, not " + h.key());
                 if (thinking.isPresent() || ide.isPresent()) throw new IllegalArgumentException("a chore turn has no thinking or ide");
-                kind = new Kind.Chore();
+                kind = new Kind.Chore(ch);
                 settings = new Event.TurnSettings.Chore();
             } else {
                 var h = harness.orElseThrow(() -> new IllegalArgumentException("the start of an agent session names no harness"));
@@ -199,8 +310,7 @@ public final class EventCodec {
         } else {
             settings = new Event.TurnSettings.Chore();
         }
-        return new Event.Start(id(o), turn, instant(o, "ts"), longNum(o, "pid"), optStr(o, "pidStart").map(Instant::parse), path(o, "log"), addDirs(o),
-                settings, opening);
+        return new Head(settings, opening);
     }
 
     private static Ide ide(String key) {

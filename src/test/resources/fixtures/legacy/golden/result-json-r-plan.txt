@@ -1,0 +1,2 @@
+exit=0
+{"ev":"verdict","id":"r-plan","turn":2,"ts":"2026-10-02T11:06:01Z","verdict":"AGREE","summary":"ok","findings":[],"planSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}

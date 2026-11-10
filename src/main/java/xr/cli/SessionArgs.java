@@ -1,5 +1,7 @@
 package xr.cli;
 
+import xr.harness.Agy;
+import xr.harness.ChoreHarness;
 import xr.ide.Ide;
 import xr.model.Effort;
 import xr.model.ModelArg;
@@ -43,18 +45,18 @@ public final class SessionArgs {
     }
 
     /// `xr chore`: an agy model, a git project and a time limit; no thinking level and no ide mode.
-    public record Chore(String model, Path project, Duration maxTime, Optional<String> title, String brief) {
+    public record Chore(ChoreHarness harness, String model, Path project, Duration maxTime, Optional<String> title, String brief) {
         /// The agy model for chores unless `--model` says otherwise (owner's choice, 2026-10-02).
         static final String DEFAULT_MODEL = "gemini-3.8-flash-medium";
 
         public static Chore parse(Flags f) {
-            var model = f.get("model").map(ModelArg::forChore).orElse(DEFAULT_MODEL);
+            var chosen = f.get("model").map(ModelArg::forChore).orElse(new ModelArg.ForChore(new Agy(), DEFAULT_MODEL));
             var project = Args.projectDir(f, "absolute path of the git repo to work in");
             if (f.positional().size() != 1) {
                 throw new UserError("chore takes exactly one brief file (or - for stdin)");
             }
             var maxTime = f.get("max-time").map(Args::maxTime).orElse(new Kind.Chore().defaultMaxTime());
-            return new Chore(model, project, maxTime, f.get("title"), f.positional().getFirst());
+            return new Chore(chosen.harness(), chosen.model(), project, maxTime, f.get("title"), f.positional().getFirst());
         }
     }
 

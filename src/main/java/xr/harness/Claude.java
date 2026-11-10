@@ -80,6 +80,8 @@ public record Claude() implements SessionHarness {
         cmd.add("--disallowedTools");
         cmd.addAll(deny);
         review.session().ifPresent(id -> cmd.addAll(List.of("--resume", id.value())));
+        // a first turn runs under the id xr chose and recorded in the launch event, so a lost first turn can still be resumed
+        if (review.session().isEmpty()) turn.newSession().ifPresent(id -> cmd.addAll(List.of("--session-id", id.value())));
         cmd.add("--"); // the message follows `--` so the variadic flags above cannot take it
         cmd.add(turn.message());
         return cmd;

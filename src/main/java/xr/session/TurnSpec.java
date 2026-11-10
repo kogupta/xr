@@ -26,8 +26,13 @@ public sealed interface TurnSpec {
         return maxTime().toSeconds() + "s";
     }
 
-    record Agent(Review review, Kind.Agent kind, TurnNo n, String message, Effort thinking, Duration maxTime, Ide.Nav nav)
-            implements TurnSpec {}
+    /// `newSession` is the conversation id xr chooses for a harness that takes one on a first turn (claude's `--session-id`), recorded in the launch event so a lost first turn can be resumed.
+    record Agent(Review review, Kind.Agent kind, TurnNo n, String message, Effort thinking, Duration maxTime, Ide.Nav nav, java.util.Optional<xr.state.SessionId> newSession)
+            implements TurnSpec {
+        public Agent(Review review, Kind.Agent kind, TurnNo n, String message, Effort thinking, Duration maxTime, Ide.Nav nav) {
+            this(review, kind, n, message, thinking, maxTime, nav, java.util.Optional.empty());
+        }
+    }
 
     record Chore(Review review, TurnNo n, String message, Duration maxTime) implements TurnSpec {}
 }

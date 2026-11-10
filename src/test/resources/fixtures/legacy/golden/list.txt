@@ -1,0 +1,5 @@
+exit=0
+r-review  review done     turns=2  gpt-6.1-sol  review one
+r-plan  plan   done     turns=2  opus  plan one
+r-impl  impl   failed   turns=1  openai-codex/gpt-6.1-sol  impl one
+r-chore  chore  done     turns=1  gemini-3.8-flash-medium  chore one

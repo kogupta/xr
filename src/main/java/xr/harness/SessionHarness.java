@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Optional;
 
 /// A harness for agent sessions: it lists models with their thinking levels and runs a turn with IDE tools or without them.
-public sealed interface SessionHarness extends Harness permits Omp, Codex, Claude, Zcode {
+public sealed interface SessionHarness extends Harness permits Omp, Codex, Claude, Zcode, Fake {
     /// argv for one turn
     List<String> command(TurnSpec.Agent turn) throws IOException;
 

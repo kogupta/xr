@@ -1,147 +1,43 @@
 package xr.session;
 
 import xr.chore.Chore;
-import xr.cli.ExitCode;
-import xr.cli.UserError;
-import xr.harness.Agy;
-import xr.ide.Ide;
-import xr.plan.Disposition;
-import xr.state.Event;
-import xr.state.SessionId;
 
 import java.io.IOException;
-import java.lang.ProcessBuilder.Redirect;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 
 import static xr.cli.Env.resource;
-import static xr.plan.PlanRounds.planRound;
-import static xr.plan.PlanRounds.reviewRound;
-import static xr.session.Reviews.STATE;
 
-/// Runs one turn of a session in its harness: the launch lock, the run directory, the process and its time limit.
+/// What every turn shares: its time budgets, its run directory and the nudge and overlay written into it before each launch.
 public final class Runner {
     private Runner() {}
 
     /// Extra time after a turn's `--max-time` before xr kills it: omp and agy stop themselves at max-time, codex and claude have no such flag. XR_KILL_GRACE_S (tests) replaces it.
-    static final Duration KILL_GRACE = Optional.ofNullable(System.getenv("XR_KILL_GRACE_S")).map(s -> Duration.ofSeconds(Long.parseLong(s)))
-            .orElse(Duration.ofMinutes(2));
+    static final Duration KILL_GRACE = seconds("XR_KILL_GRACE_S").orElse(Duration.ofMinutes(2));
 
-    /// Owner rule: never more than one omp session at a time, across all reviews; likewise one agy session (agy's terms ask for human-paced use). An omp session and an agy chore may run side by side.
-    static void ensureNoneRunning(Review review) throws IOException {
-        var running = Reviews.all().values().stream()
-                .filter(r -> r.running() && r.harness().id() == review.harness().id())
-                .map(r -> r.id().value()).toList();
-        if (!running.isEmpty()) {
-            throw new UserError("another " + review.harness().name() + " session is running (" + String.join(", ", running)
-                    + "); only one at a time. Wait for it to finish (xr status <id>).");
-        }
+    /// The post-processing budget for parsing and validating a turn's answer, apart from a chore's acceptance command. XR_PARSE_BUDGET_S (tests) replaces it.
+    static final Duration PARSE_BUDGET = seconds("XR_PARSE_BUDGET_S").orElse(Duration.ofMinutes(2));
+
+    /// What `RuntimeMaxSec` adds on top of the budgets: it is only the backstop for a hung supervisor.
+    static final Duration BACKSTOP = Duration.ofSeconds(60);
+
+    static Optional<Duration> seconds(String env) {
+        return Optional.ofNullable(System.getenv(env)).filter(s -> !s.isBlank()).map(s -> Duration.ofSeconds(Long.parseLong(s.strip())));
     }
 
-    /// Exclusive lock on STATE/<harness>.lock, held across processes: the check in [#ensureNoneRunning] and the start event must not interleave with another xr call from a different caller. The caller closes `lock.channel()` to release it.
-    static FileLock launchLock(String harness) throws IOException {
-        Files.createDirectories(STATE);
-        var channel = FileChannel.open(STATE.resolve(harness + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        var lock = channel.tryLock();
-        if (lock == null) {
-            channel.close();
-            throw new UserError("another xr launch on " + harness + " is starting; retry in a moment");
-        }
-        return lock;
+    /// Worker execution and post-processing have separate budgets: parsing and validation, plus a chore's acceptance command.
+    static Duration postBudget(Kind kind) {
+        return kind instanceof Kind.Chore ? PARSE_BUDGET.plus(Chore.ACCEPTANCE_TIMEOUT) : PARSE_BUDGET;
     }
 
-    /// `dispositions` are the answers to the open findings of a plan round; they are recorded with the turn's start.
-    public static int runTurn(TurnSpec turn, List<Disposition> dispositions) throws IOException, InterruptedException {
-        var review = turn.review();
-        var n = turn.n();
-        var runDir = review.runDir();
-        var log = runDir.resolve("turn-" + n + ".jsonl");
-        var harness = review.harness();
-        var nav = turn instanceof TurnSpec.Agent a ? a.nav() : Ide.Nav.NONE;
-        var lock = launchLock(harness.name());
-        Process proc;
-        String planSha = null;
-        try {
-            ensureNoneRunning(review);
-            if (review.kind() instanceof Kind.Plan p) planSha = Chore.sha256(Files.readAllBytes(p.spec().path()));
-            // Every turn's prompt is kept as a file, so the run's whole prompt history can be read or handed to another tool.
-            Files.writeString(runDir.resolve("turn-" + n + "-message.md"), turn.message());
-            writeRunConfig(runDir, review.project(), review.kind(), nav.ide()); // every turn gets the current nudge and overlay
-            var cmd = switch (turn) {
-                case TurnSpec.Agent a -> a.kind().harness().command(a);
-                case TurnSpec.Chore c -> new Agy().command(c);
-            };
-
-            var pb = new ProcessBuilder(cmd)
-                    .directory(review.project().toFile())
-                    .redirectInput(Redirect.from(Path.of("/dev/null").toFile())) // omp reads piped stdin as the prompt otherwise
-                    .redirectOutput(log.toFile())
-                    .redirectError(runDir.resolve("turn-" + n + ".err").toFile());
-            harness.env(pb.environment(), nav, turn);
-
-            if ("1".equals(System.getenv("XR_DRY_RUN"))) {
-                var hold = System.getenv("XR_DRY_RUN_HOLD_MS"); // test hook: keep the launch lock while a concurrent xr call runs
-                if (hold != null) Thread.sleep(Long.parseLong(hold));
-                cmd.forEach(a -> IO.println("argv: " + a));
-                IO.println("cwd: " + review.project());
-                return 0;
-            }
-            proc = pb.start();
-            Event.TurnSettings settings = switch (turn) {
-                case TurnSpec.Agent a -> new Event.TurnSettings.Agent(a.thinking(), a.kind().ide());
-                case TurnSpec.Chore c -> new Event.TurnSettings.Chore();
-            };
-            var opening = n.isFirst()
-                    ? Optional.of(new Event.Opening(review.kind(), review.model(), review.project(), review.title(), runDir)) : Optional.<Event.Opening>empty();
-            // With the pid's start time, a later process that reuses the pid is not taken for this turn (see Turn#status).
-            Reviews.append(new Event.Start(review.id(), n, Instant.now(), proc.pid(), proc.info().startInstant(), log, Optional.of(review.addDirs()), settings,
-                    opening));
-            if (!dispositions.isEmpty()) Reviews.append(new Event.Dispositions(review.id(), n, dispositions));
-        } finally {
-            lock.channel().close(); // releases the launch lock
-        }
-        System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind().key(), review.id(), n.value(), proc.pid(), log);
-
-        var limit = turn.maxTime().plus(KILL_GRACE);
-        int exit;
-        if (proc.waitFor(limit.toSeconds(), java.util.concurrent.TimeUnit.SECONDS)) {
-            exit = proc.exitValue();
-        } else {
-            proc.descendants().forEach(ProcessHandle::destroyForcibly);
-            proc.destroyForcibly();
-            proc.waitFor();
-            exit = ExitCode.TIMED_OUT.code;
-            System.err.printf("xr: %s %s turn %d killed after %ds (--max-time %s plus %ds grace)%n", review.kind().key(), review.id(), n.value(),
-                    limit.toSeconds(), turn.maxTimeArg(), KILL_GRACE.toSeconds());
-        }
-        var events = harness.parse(runDir, n.value());
-        Reviews.append(new Event.End(review.id(), n, Instant.now(), exit, events.sessionId().map(SessionId::new)));
-
-        System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind().key(), review.id(), n.value(), exit, events.toolCalls().size(),
-                nav.ide() ? "  nav: " + navMix(events.toolCalls()) : "");
-        var text = events.finalText();
-        IO.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
-        return switch (review.kind()) {
-            case Kind.Plan p -> planRound(review, p.spec(), n, exit, events, planSha);
-            case Kind.Review r -> reviewRound(review, n, exit, events);
-            case Kind.Agent a -> exit;
-            case Kind.Chore c -> {
-                // The chore's own report is not trusted: xr checks the tree and runs the acceptance command itself.
-                var verdict = Chore.verify(review.project(), runDir, n.value());
-                IO.println();
-                IO.println(verdict.report());
-                yield exit == 0 && verdict.passed() ? ExitCode.OK.code : ExitCode.FAILED.code;
-            }
-        };
+    /// The unit's `RuntimeMaxSec`: max-time, kill grace, post-processing budget and the backstop.
+    static Duration runtimeMax(Duration maxTime, Duration postBudget) {
+        return maxTime.plus(KILL_GRACE).plus(postBudget).plus(BACKSTOP);
     }
 
     /// Semantic (IDE symbol graph) vs text-search calls, so drift towards grep shows up after every turn.
@@ -179,10 +75,10 @@ public final class Runner {
         };
     }
 
-    /// A new run directory named by the time. Two runs started in the same second (on different harnesses, which lock separately) get a numeric suffix, never the same directory.
-    public static Path newRunDir() throws IOException {
+    /// A new run directory named by the time. Two runs started in the same second get a numeric suffix, never the same directory.
+    public static Path newRunDir(Path state) throws IOException {
         var stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        var runs = STATE.resolve("runs");
+        var runs = state.resolve("runs");
         Files.createDirectories(runs);
         for (int i = 1; ; i++) {
             try {

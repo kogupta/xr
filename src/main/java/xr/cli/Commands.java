@@ -21,6 +21,7 @@ import xr.plan.MalformedVerdict;
 import xr.plan.PlanSpec;
 import xr.plan.PlanVerdict;
 import xr.session.Kind;
+import xr.session.Launcher;
 import xr.session.Review;
 import xr.session.Reviews;
 import xr.session.TurnSpec;
@@ -42,13 +43,14 @@ import static xr.cli.Args.*;
 import static xr.harness.Omp.checkOmpFlags;
 import static xr.ide.IntelliJ.nav;
 import static xr.plan.PlanRounds.*;
-import static xr.session.Runner.*;
+import static xr.session.Runner.navMix;
+import static xr.session.Runner.newRunDir;
 
 /// The xr subcommands: each parses its flags, does its work and returns the exit code. [xr.Xr#main] dispatches to them.
 public final class Commands {
     private Commands() {}
 
-    public static final List<String> SESSION_FLAGS = List.of("model", "thinking", "project", "title", "add-dir", "max-time", "ide");
+    public static final List<String> SESSION_FLAGS = List.of("model", "thinking", "project", "title", "add-dir", "max-time", "ide", "detach", "json", "idem");
 
     public static void usage() {
         System.err.println("""
@@ -84,6 +86,17 @@ public final class Commands {
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|strict|off]
                                              (--thinking changes effort for this and later turns; same model;
                                               a review stays a review, an impl session stays an impl session, a plan stays a plan)
+                  xr reply <id> [--turn N] Q1="answer" Q2=@file   answer every open question of the latest turn; resumes the session
+                  xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]
+                                             block until the turns settle; exit codes as below
+                  xr cancel <id>                             stop the latest turn's unit (exit 12 once cancelled)
+                  xr recover [--finish <id> | --resume <id>]   record lost turns and list what to continue; --finish records the end
+                                             of a turn whose supervisor died after the harness exited; --resume launches the next turn
+                launching verbs (start, impl, plan, chore, ask, reply, recover --resume) run each turn as a systemd user unit and wait
+                for it; --detach returns at once with a receipt, --json prints it as {id, turn, unit, state, next}, --idem <key> makes a
+                retried call return the first launch's receipt; ask, reply and recover --resume take --reset-breaker.
+                exit codes: 0 done (plan AGREE), 1 failed, 2 usage or refusal, 3 plan REVISE, 4 plan BLOCKED, 5 malformed, 10 question,
+                  11 worker blocked, 12 lost or cancelled, 13 stalled, 14 wait timeout, 70 internal error, 124 max-time
                   xr status [<review-id>]
                   xr result [<review-id>] [--turn N]
                   xr list
@@ -112,6 +125,7 @@ public final class Commands {
     /// A review, impl or plan session in omp, codex, claude or zcode (see [Kind]).
     public static int start(Flags f, Kind.Name name) throws IOException, InterruptedException {
         var args = SessionArgs.Start.parse(f, name);
+        var opts = Turns.Options.parse(f);
         var kind = args.kind();
         var harness = kind.harness();
         if (harness instanceof Omp) checkOmpFlags();
@@ -120,31 +134,42 @@ public final class Commands {
         var nav = nav(kind, args.project());
         var brief = readArg(args.brief(), true);
         if (harness instanceof Claude && kind instanceof Kind.Impl) Claude.build(brief); // refuses before any model turn
+        var idem = opts.idem(name.key(), f, List.of(brief));
+        return Turns.launch(new Launcher.Request(Optional.empty(), harness.id(), idem, false, h -> {
+            var runDir = newRunDir(Reviews.STATE);
+            Files.writeString(runDir.resolve("brief.md"), brief);
+            var review = new Review(ReviewId.of(runDir.getFileName().toString()), kind, resolved.id(), args.project(), args.addDirs(),
+                    args.title().orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
+            var message = kind instanceof Kind.Plan p ? "Plan file: " + p.spec().path() + "\n\n" + brief : brief;
+            return new Launcher.Prepared(new TurnSpec.Agent(review, kind, TurnNo.FIRST, message, args.thinking(), args.maxTime(), nav, newConversation(harness)),
+                    List.of(), List.of());
+        }), opts);
+    }
 
-        var runDir = newRunDir();
-        Files.writeString(runDir.resolve("brief.md"), brief);
-        var review = new Review(ReviewId.of(runDir.getFileName().toString()), kind, resolved.id(), args.project(), args.addDirs(),
-                args.title().orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
-        var message = kind instanceof Kind.Plan p ? "Plan file: " + p.spec().path() + "\n\n" + brief : brief;
-        return runTurn(new TurnSpec.Agent(review, kind, TurnNo.FIRST, message, args.thinking(), args.maxTime(), nav), List.of());
+    /// The conversation id xr picks for a harness that takes one on a first turn: claude's `--session-id`.
+    static Optional<SessionId> newConversation(xr.harness.Harness harness) {
+        return harness instanceof Claude ? Optional.of(new SessionId(UUID.randomUUID().toString())) : Optional.empty();
     }
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result itself after every turn (see [Chore#verify]).
     public static int chore(Flags f) throws IOException, InterruptedException {
         var args = SessionArgs.Chore.parse(f);
+        var opts = Turns.Options.parse(f);
         var model = args.model();
-        if (!AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
+        if (args.harness() instanceof xr.harness.Agy && !AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
         }
         var brief = readArg(args.brief(), true);
         Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
-
-        var runDir = newRunDir();
-        Files.writeString(runDir.resolve("brief.md"), brief);
-        Chore.Baseline.capture(args.project()).save(runDir);
-        var review = new Review(ReviewId.of(runDir.getFileName().toString()), new Kind.Chore(), model, args.project(), List.of(),
-                args.title().orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
-        return runTurn(new TurnSpec.Chore(review, TurnNo.FIRST, brief, args.maxTime()), List.of());
+        var idem = opts.idem("chore", f, List.of(brief));
+        return Turns.launch(new Launcher.Request(Optional.empty(), args.harness().id(), idem, false, h -> {
+            var runDir = newRunDir(Reviews.STATE);
+            Files.writeString(runDir.resolve("brief.md"), brief);
+            Chore.Baseline.capture(args.project()).save(runDir);
+            var review = new Review(ReviewId.of(runDir.getFileName().toString()), new Kind.Chore(args.harness()), model, args.project(), List.of(),
+                    args.title().orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
+            return new Launcher.Prepared(new TurnSpec.Chore(review, TurnNo.FIRST, brief, args.maxTime()), List.of(), List.of());
+        }), opts);
     }
 
     public static void preflight(Flags f) throws IOException, InterruptedException {
@@ -209,52 +234,55 @@ public final class Commands {
         }
     }
 
+    /// `xr ask [<id>] <message | @file>`: the next turn of a session whose latest turn is terminal. A turn that asked questions is answered with `xr reply`, not `ask`.
     public static int ask(Flags f) throws IOException, InterruptedException {
         var args = SessionArgs.Ask.parse(f);
-        var history = Reviews.history();
-        var review = history.find(args.id());
-        if (review.session().isEmpty()) {
-            throw new UserError("review " + review.id() + " has no session id yet (first turn still running or failed)");
-        }
-        if (review.running()) {
-            throw new UserError("review " + review.id() + " is still running; wait for it to finish");
-        }
+        var opts = Turns.Options.parse(f);
+        var found = Reviews.history().find(args.id());
+        var id = found.id();
         var message = readArg(args.message(), false);
-        var n = review.nextTurn();
-        if (!args.addDirs().isEmpty()) {
-            var dirs = new java.util.LinkedHashSet<>(review.addDirs());
-            dirs.addAll(args.addDirs());
-            review = review.withAddDirs(List.copyOf(dirs));
-        }
-        var maxTime = args.maxTime().orElse(review.kind().defaultMaxTime());
-        switch (args.forKind(review.kind())) {
-            case SessionArgs.Ask.Turn.Chore c -> {
-                return runTurn(new TurnSpec.Chore(review, n, message, maxTime), List.of());
+        var turnKind = args.forKind(found.kind());
+        Optional<Ide.Nav> nav = Optional.empty();
+        if (turnKind instanceof SessionArgs.Ask.Turn.Agent(var kind, var askedThinking)) {
+            if (askedThinking.isPresent()) {
+                if (kind.harness() instanceof Omp) checkOmpFlags();
+                if (kind.harness() instanceof Zcode) Zcode.checkZcodeFlags();
+                kind.harness().resolve(found.model(), askedThinking.get());
             }
-            case SessionArgs.Ask.Turn.Agent(var kind, var askedThinking) -> {
-                var dispositions = switch (kind) {
-                    case Kind.Review r -> reviewDispositions(history, review, message);
-                    case Kind.Plan p -> planDispositions(history, review, p.spec(), message);
-                    case Kind.Impl i -> List.<Disposition>of();
-                };
-                if (kind instanceof Kind.Plan p) {
-                    message = "Plan file (read it again, the planner may have changed it): " + p.spec().path() + "\n\n" + message;
-                }
-                Effort thinking;
-                if (askedThinking.isPresent()) {
-                    if (kind.harness() instanceof Omp) checkOmpFlags();
-                    if (kind.harness() instanceof Zcode) Zcode.checkZcodeFlags();
-                    thinking = askedThinking.get();
-                    kind.harness().resolve(review.model(), thinking);
-                } else {
-                    var id = review.id();
-                    thinking = review.turns().getLast().thinking()
-                            .orElseThrow(() -> new UserError("the last turn of " + id + " has no thinking level; pass --thinking"));
-                }
-                review = review.withKind(kind);
-                return runTurn(new TurnSpec.Agent(review, kind, n, message, thinking, maxTime, nav(kind, review.project())), dispositions);
-            }
+            nav = Optional.of(nav(kind, found.project()));
         }
+        var navMode = nav;
+        var idem = opts.idem("ask", f, List.of(message));
+        return Turns.launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
+            var review = h.find(id);
+            Turns.refuseOpenQuestions(h, review);
+            if (review.session().isEmpty()) {
+                throw new UserError("review " + id + " has no session id yet (its first turn failed before the harness reported one); see xr recover --resume " + id);
+            }
+            var n = review.nextTurn();
+            if (!args.addDirs().isEmpty()) {
+                var dirs = new java.util.LinkedHashSet<>(review.addDirs());
+                dirs.addAll(args.addDirs());
+                review = review.withAddDirs(List.copyOf(dirs));
+            }
+            var maxTime = args.maxTime().orElse(review.kind().defaultMaxTime());
+            return switch (turnKind) {
+                case SessionArgs.Ask.Turn.Chore c -> new Launcher.Prepared(new TurnSpec.Chore(review, n, message, maxTime), List.of(), List.of());
+                case SessionArgs.Ask.Turn.Agent(var kind, var askedThinking) -> {
+                    var dispositions = switch (kind) {
+                        case Kind.Review r -> reviewDispositions(h, review, message);
+                        case Kind.Plan p -> planDispositions(h, review, p.spec(), message);
+                        case Kind.Impl i -> List.<Disposition>of();
+                    };
+                    var text = kind instanceof Kind.Plan p ? "Plan file (read it again, the planner may have changed it): " + p.spec().path() + "\n\n" + message : message;
+                    var last = review.latest();
+                    var thinking = askedThinking.orElseGet(() -> last.thinking()
+                            .orElseThrow(() -> new UserError("the last turn of " + id + " has no thinking level; pass --thinking")));
+                    var turn = new TurnSpec.Agent(review.withKind(kind), kind, n, text, thinking, maxTime, navMode.orElseThrow());
+                    yield new Launcher.Prepared(turn, List.of(), dispositions.isEmpty() ? List.of() : List.of(new Event.Dispositions(id, n, dispositions)));
+                }
+            };
+        }), opts);
     }
 
     public static void status(Flags f) throws IOException {
@@ -266,7 +294,7 @@ public final class Commands {
         System.out.printf("model    %s  thinking=%s%n", review.model(), turn.thinking().map(Effort::key).orElse("-"));
         System.out.printf("project  %s%n", review.project());
         System.out.printf("session  %s%n", review.session().map(SessionId::value).orElse("-"));
-        System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n().value(), turn.status().key(), turn.elapsed().toSeconds());
+        System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n().value(), turn.stateKey(), turn.elapsed().toSeconds());
         if (review.kind() instanceof Kind.Plan) {
             var verdicts = history.verdicts(review.id());
             var last = verdicts.isEmpty() ? "none" : verdicts.getLast().label();
@@ -279,6 +307,7 @@ public final class Commands {
         }
         System.out.printf("tools    %d calls%s%n", events.toolCalls().size(),
                 events.toolCalls().isEmpty() ? "" : "  last: " + events.toolCalls().getLast());
+        turn.unit().ifPresent(u -> System.out.printf("unit     %s  (journalctl --user -u %s)%n", u, u));
         System.out.printf("log      %s%n", turn.log());
     }
 
@@ -298,13 +327,13 @@ public final class Commands {
         var turn = review.turns().stream().filter(t -> t.n().equals(n)).findFirst()
                 .orElseThrow(() -> new UserError("no turn " + n + " in review " + review.id()));
         var text = review.harness().parse(review.runDir(), n.value()).finalText();
-        IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.status().key() + ")" : text);
+        IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.stateKey() + ")" : text);
     }
 
     public static void list() throws IOException {
         for (var r : Reviews.all().values()) {
             var last = r.turns().getLast();
-            System.out.printf("%s  %-6s %-8s turns=%d  %s  %s%n", r.id(), r.kind().key(), last.status().key(), r.turns().size(), r.model(),
+            System.out.printf("%s  %-6s %-8s turns=%d  %s  %s%n", r.id(), r.kind().key(), last.stateKey(), r.turns().size(), r.model(),
                     r.title());
         }
     }

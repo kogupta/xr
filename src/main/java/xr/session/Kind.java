@@ -2,6 +2,7 @@ package xr.session;
 
 import xr.cli.UserError;
 import xr.harness.Agy;
+import xr.harness.ChoreHarness;
 import xr.harness.Harness;
 import xr.harness.SessionHarness;
 import xr.ide.Ide;
@@ -62,8 +63,16 @@ public sealed interface Kind {
         }
     }
 
-    /// A mechanical change in agy that xr verifies itself (nudge-chore.md, see [xr.chore.Chore#verify]).
-    record Chore() implements Kind {}
+    /// A mechanical change in agy that xr verifies itself (nudge-chore.md, see [xr.chore.Chore#verify]). Tests run chores in the fake harness.
+    record Chore(ChoreHarness harness) implements Kind {
+        public Chore {
+            java.util.Objects.requireNonNull(harness, "harness");
+        }
+
+        public Chore() {
+            this(new Agy());
+        }
+    }
 
     /// The kind names as state, output and the CLI spell them.
     enum Name {
@@ -105,7 +114,7 @@ public sealed interface Kind {
     default Harness harness() {
         return switch (this) {
             case Agent a -> a.harness();
-            case Chore c -> new Agy();
+            case Chore c -> c.harness();
         };
     }
 

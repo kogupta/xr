@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-public record Agy() implements Harness {
+public record Agy() implements ChoreHarness {
     public String name() {
         return "agy";
     }

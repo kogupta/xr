@@ -1,0 +1,8 @@
+exit=0
+chore    r-chore  chore one
+model    gemini-3.8-flash-medium  thinking=-
+project  __STATE__/proj
+session  agy-1
+turn     1  state=done  elapsed=120s
+tools    0 calls
+log      __STATE__/xr/runs/r-chore/turn-1.jsonl

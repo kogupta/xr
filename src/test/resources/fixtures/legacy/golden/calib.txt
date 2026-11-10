@@ -1,0 +1,9 @@
+exit=0
+kind    harness model                              effort  findings  evidence   orch a/r/s  indep a/r   prec
+plan    claude  opus                               high           2         -        1/1/0        0/0   n<30
+review  codex   gpt-6.1-sol                        medium         1       0/1        1/0/0        1/0   n<30
+labels by source (a/r with basis verified or outcome):
+  review  codex   gpt-6.1-sol                        medium  claude:opus                              1/0  unverified=0
+evidence: findings whose cited path:line exists and quote matches / findings with a citation (checked when recorded).
+orch: the orchestrator's dispositions, not independent. indep: labels with basis verified or outcome from another model,
+  plus accepted findings whose cited lines a later commit changed (--outcome <git repo>). Label: xr label <id> --source <harness:model> F1=accept:verified.

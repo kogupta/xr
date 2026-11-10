@@ -1,13 +1,10 @@
 package xr.plan;
 
 import xr.chore.Chore;
-import xr.cli.ExitCode;
 import xr.cli.UserError;
 import xr.envelope.Envelope;
-import xr.json.Json;
 import xr.markdown.Markdown;
 import xr.session.Review;
-import xr.session.Reviews;
 import xr.session.TurnResult;
 import xr.state.Event;
 import xr.state.History;
@@ -61,10 +58,10 @@ public final class PlanRounds {
         return List.copyOf(out);
     }
 
-    /// The dispositions of an `ask` on a plan review, checked against the last valid verdict's findings. An accepted finding with an unchanged plan only warns.
+    /// The dispositions of an `ask` on a plan review, checked against the open findings ([History#openFindings]). An accepted finding with an unchanged plan only warns.
     public static List<Disposition> planDispositions(History history, Review review, PlanSpec plan, String message) throws IOException {
         var last = history.lastValidVerdict(review.id());
-        var found = dispositions(message, openIds(last));
+        var found = dispositions(message, history.openFindings(review.id()));
         var sha = Chore.sha256(Files.readAllBytes(plan.path()));
         if (last.isPresent() && last.get().planSha256().equals(Optional.of(sha))
                 && found.stream().anyMatch(d -> d.resolution() == Disposition.Resolution.ACCEPTED)) {
@@ -77,17 +74,6 @@ public final class PlanRounds {
     /// The ids of the findings of a verdict; none when there is no valid verdict yet.
     public static List<FindingId> openIds(Optional<Event.Verdict> verdict) {
         return verdict.map(v -> v.findings().stream().map(Finding::id).toList()).orElse(List.of());
-    }
-
-    /// After a code review turn: the findings as a verdict event, like a plan round's. A review keeps its harness exit code: a malformed or missing findings block only warns, since the review's text is still the answer.
-    public static int reviewRound(Review review, TurnNo n, int exit, TurnResult events) throws IOException {
-        if (exit != 0) return exit;
-        var recorded = recordVerdict(review, n, Envelope.read(events, Envelope.Expect.VERDICT), Optional.empty());
-        recorded.filter(v -> !v.findings().isEmpty()).ifPresent(v -> {
-            IO.println("findings: " + v.findings().stream().map(f -> f.id().value()).collect(java.util.stream.Collectors.joining(",")));
-            IO.println("label them: xr label " + review.id() + " --source <harness:model> F1=accept:verified F2=reject:verified ...");
-        });
-        return exit;
     }
 
     /// The verdict event of a plan or review turn's answer (see [Envelope#read]): valid for a done envelope, with each finding's evidence checked; malformed for an answer that is not an envelope; none for status question, blocked or failed, which carry no verdict.
@@ -110,46 +96,9 @@ public final class PlanRounds {
         return verdictEvent(review, n, Envelope.read(events, Envelope.Expect.VERDICT), planSha, now);
     }
 
-    /// Appends the verdict event of a turn, a malformed one included, and prints it. Empty when malformed or when the turn ended without a verdict (a question, blocked or failed envelope).
-    static Optional<PlanVerdict> recordVerdict(Review review, TurnNo n, Envelope.Reading reading, Optional<String> planSha) throws IOException {
-        var found = verdictEvent(review, n, reading, planSha, Instant.now());
-        if (found.isEmpty()) {
-            if (reading instanceof Envelope.Reading.Valid(var e)) IO.println("status: " + e.status().key() + "  " + e.summary());
-            return Optional.empty();
-        }
-        var ev = found.get();
-        Reviews.append(ev);
-        switch (ev.outcome()) {
-            case Event.Outcome.Malformed(var error) -> IO.println("verdict: MALFORMED (" + error + ")");
-            case Event.Outcome.Valid(var v, var checks) -> IO.println("verdict: " + v.decision());
-        }
-        return ev.valid();
-    }
-
     /// The dispositions of an `ask` on a code review: optional, but when the message has a `## Dispositions` section it covers every open finding.
     public static List<Disposition> reviewDispositions(History history, Review review, String message) {
         if (Markdown.section(message, "dispositions").isEmpty()) return List.of();
-        return dispositions(message, openIds(history.lastValidVerdict(review.id())));
-    }
-
-    /// After a plan turn: the verdict event (malformed ones included), the next step after a REVISE, and the exit code. 1 when the harness failed, 5 malformed.
-    public static int planRound(Review review, PlanSpec plan, TurnNo n, int exit, TurnResult events, String planSha) throws IOException {
-        if (exit != 0) return ExitCode.FAILED.code;
-        var reading = Envelope.read(events, Envelope.Expect.VERDICT);
-        var recorded = recordVerdict(review, n, reading, Optional.ofNullable(planSha));
-        if (recorded.isEmpty()) {
-            return switch (reading) {
-                case Envelope.Reading.Malformed m -> ExitCode.MALFORMED.code;
-                case Envelope.Reading.Valid(Envelope.Question q) -> ExitCode.QUESTION.code;
-                case Envelope.Reading.Valid(Envelope.Blocked b) -> ExitCode.WORKER_BLOCKED.code;
-                case Envelope.Reading.Valid v -> ExitCode.FAILED.code;
-            };
-        }
-        var verdict = recorded.get();
-        if (!(verdict instanceof PlanVerdict.Revise)) return PlanVerdict.exitCode(verdict).code;
-        var open = verdict.findings().stream().map(f -> f.id().value()).toList();
-        IO.println("round " + n + "  open: " + String.join(",", open));
-        IO.println("next: xr ask " + review.id() + " @<dispositions file>");
-        return ExitCode.REVISE.code;
+        return dispositions(message, history.openFindings(review.id()));
     }
 }

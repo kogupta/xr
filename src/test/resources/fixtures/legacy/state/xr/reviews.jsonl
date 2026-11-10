@@ -1,0 +1,19 @@
+{"ev":"start","id":"r-review","turn":1,"ts":"2026-10-01T10:00:00Z","pid":999999991,"log":"__STATE__/xr/runs/r-review/turn-1.jsonl","addDirs":[],"thinking":"medium","ide":"off","model":"gpt-6.1-sol","project":"__STATE__/proj","title":"review one","runDir":"__STATE__/xr/runs/r-review","kind":"review","harness":"codex"}
+{"ev":"end","id":"r-review","turn":1,"ts":"2026-10-01T10:05:00Z","exit":0,"session":"thread-1"}
+{"ev":"verdict","id":"r-review","turn":1,"ts":"2026-10-01T10:05:01Z","verdict":"REVISE","summary":"one bug","findings":[{"id":"F1","severity":"major","claim":"c1","evidence":"A.java:1 `x`","required_change":"r1","evidenceCheck":"bad-ref"}]}
+{"ev":"start","id":"r-review","turn":2,"ts":"2026-10-01T11:00:00Z","pid":999999992,"log":"__STATE__/xr/runs/r-review/turn-2.jsonl","addDirs":[],"thinking":"high","ide":"off"}
+{"ev":"dispositions","id":"r-review","turn":2,"items":[{"id":"F1","resolution":"accepted","reason":"fixed"}]}
+{"ev":"end","id":"r-review","turn":2,"ts":"2026-10-01T11:04:00Z","exit":0}
+{"ev":"verdict","id":"r-review","turn":2,"ts":"2026-10-01T11:04:01Z","verdict":"AGREE","summary":"fine now","findings":[]}
+{"ev":"label","id":"r-review","ts":"2026-10-01T12:00:00Z","source":"claude:opus","items":[{"id":"F1","label":"accept","basis":"verified"}]}
+{"ev":"start","id":"r-plan","turn":1,"ts":"2026-10-02T10:00:00Z","pid":999999993,"log":"__STATE__/xr/runs/r-plan/turn-1.jsonl","addDirs":["__STATE__/plans"],"thinking":"high","ide":"auto","model":"opus","project":"__STATE__/proj","title":"plan one","runDir":"__STATE__/xr/runs/r-plan","kind":"plan","harness":"claude","plan":"__STATE__/plans/PLAN.md"}
+{"ev":"end","id":"r-plan","turn":1,"ts":"2026-10-02T10:09:00Z","exit":0,"session":"cl-1"}
+{"ev":"verdict","id":"r-plan","turn":1,"ts":"2026-10-02T10:09:01Z","verdict":"REVISE","summary":"two gaps","findings":[{"id":"F1","severity":"blocking","claim":"p1","evidence":"the plan","required_change":"q1","evidenceCheck":"no-ref"},{"id":"F2","severity":"minor","claim":"p2","evidence":"the plan","required_change":"q2","evidenceCheck":"no-ref"}],"planSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"ev":"start","id":"r-plan","turn":2,"ts":"2026-10-02T11:00:00Z","pid":999999994,"log":"__STATE__/xr/runs/r-plan/turn-2.jsonl","addDirs":["__STATE__/plans"],"thinking":"high","ide":"auto"}
+{"ev":"dispositions","id":"r-plan","turn":2,"items":[{"id":"F1","resolution":"accepted","reason":"added step"},{"id":"F2","resolution":"rejected","reason":"covered"}]}
+{"ev":"end","id":"r-plan","turn":2,"ts":"2026-10-02T11:06:00Z","exit":0}
+{"ev":"verdict","id":"r-plan","turn":2,"ts":"2026-10-02T11:06:01Z","verdict":"AGREE","summary":"ok","findings":[],"planSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"ev":"start","id":"r-impl","turn":1,"ts":"2026-10-03T10:00:00Z","pid":999999995,"log":"__STATE__/xr/runs/r-impl/turn-1.jsonl","addDirs":[],"thinking":"low","ide":"off","model":"openai-codex/gpt-6.1-sol","project":"__STATE__/proj","title":"impl one","runDir":"__STATE__/xr/runs/r-impl","kind":"impl","harness":"omp"}
+{"ev":"end","id":"r-impl","turn":1,"ts":"2026-10-03T10:30:00Z","exit":1,"session":"omp-1"}
+{"ev":"start","id":"r-chore","turn":1,"ts":"2026-10-04T10:00:00Z","pid":999999996,"log":"__STATE__/xr/runs/r-chore/turn-1.jsonl","addDirs":[],"model":"gemini-3.8-flash-medium","project":"__STATE__/proj","title":"chore one","runDir":"__STATE__/xr/runs/r-chore","kind":"chore","harness":"agy"}
+{"ev":"end","id":"r-chore","turn":1,"ts":"2026-10-04T10:02:00Z","exit":0,"session":"agy-1"}

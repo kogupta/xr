@@ -76,8 +76,8 @@ class SessionArgsTest {
         assertInstanceOf(Omp.class, ModelArg.forSession("openai-codex/gpt-6.1-sol").harness(), "a bare id runs in omp");
         assertInstanceOf(Codex.class, ModelArg.forSession("codex:gpt-6.1-sol").harness());
         assertThrows(UserError.class, () -> ModelArg.forSession("agy:gemini"), "agy runs chores only");
-        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("agy:gemini-3.8-flash-medium"));
-        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("gemini-3.8-flash-medium"));
+        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("agy:gemini-3.8-flash-medium").model());
+        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("gemini-3.8-flash-medium").model());
         assertThrows(UserError.class, () -> ModelArg.forChore("claude:opus"));
     }
 

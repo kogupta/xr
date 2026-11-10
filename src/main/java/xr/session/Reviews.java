@@ -15,7 +15,10 @@ import static xr.cli.Env.HOME;
 public final class Reviews {
     private Reviews() {}
 
-    static final Path STATE = stateHome().resolve("xr");
+    public static final Path STATE = stateHome().resolve("xr");
+
+    /// `${XDG_CONFIG_HOME:-~/.config}/xr`, where `slots.properties` lives.
+    public static final Path CONFIG = configHome().resolve("xr");
 
     public static final StateLog LOG = StateLog.in(STATE);
 
@@ -35,6 +38,11 @@ public final class Reviews {
     /// The session `id`, or the most recent one when it is null or `last`.
     public static Review find(String id) throws IOException {
         return history().find(Optional.ofNullable(id));
+    }
+
+    static Path configHome() {
+        var xdg = System.getenv("XDG_CONFIG_HOME");
+        return xdg == null || xdg.isEmpty() ? HOME.resolve(".config") : Path.of(xdg);
     }
 
     /// `$XDG_STATE_HOME`, or `~/.local/state` when it is unset or empty.

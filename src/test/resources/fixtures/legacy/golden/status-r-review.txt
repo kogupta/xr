@@ -1,0 +1,8 @@
+exit=0
+review   r-review  review one
+model    gpt-6.1-sol  thinking=high
+project  __STATE__/proj
+session  thread-1
+turn     2  state=done  elapsed=240s
+tools    0 calls
+log      __STATE__/xr/runs/r-review/turn-2.jsonl

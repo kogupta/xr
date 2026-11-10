@@ -51,6 +51,53 @@ public final class EventLog {
         return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools), Optional.empty(), parsed);
     }
 
+    /// `tool  <label>` and `say   <text>` lines in the order the log has them: omp's tool starts and assistant messages, agy's finished tool steps and its result.
+    public static List<String> digest(Path log) throws IOException {
+        var out = new ArrayList<String>();
+        if (!Files.exists(log)) return out;
+        for (var line : Files.readAllLines(log)) {
+            if (line.isBlank() || !line.startsWith("{")) continue;
+            if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue;
+            switch (Optional.ofNullable(ev.str("event")).orElse("")) {
+                case "step_update" -> {
+                    if (ev.get("step_update") instanceof Json.Obj step && "tool".equals(step.str("step_type")) && "DONE".equals(step.str("state"))) {
+                        out.add(tool(agyToolLabel(step)));
+                    }
+                }
+                case "result" -> {
+                    if (ev.get("result") instanceof Json.Obj r && r.str("response") != null) out.add(say(r.str("response")));
+                }
+                default -> { }
+            }
+            switch (Optional.ofNullable(ev.str("type")).orElse("")) {
+                case "tool_execution_start" -> out.add(tool(toolLabel(ev)));
+                case "message_end" -> {
+                    if (ev.get("message") instanceof Json.Obj msg && "assistant".equals(msg.str("role"))) {
+                        var t = assistantText(msg);
+                        if (!t.isBlank()) out.add(say(t));
+                    }
+                }
+                default -> { }
+            }
+        }
+        return out;
+    }
+
+    /// A tool call as one digest line.
+    public static String tool(String label) {
+        return "tool  " + oneLine(label);
+    }
+
+    /// An assistant message as one digest line, cut at 200 characters.
+    public static String say(String text) {
+        return "say   " + oneLine(text);
+    }
+
+    static String oneLine(String s) {
+        var flat = s.strip().replaceAll("\\s+", " ");
+        return flat.length() > 200 ? flat.substring(0, 200) + "…" : flat;
+    }
+
     /// omp invokes MCP tools as read (schema) / write (call) on xd://mcp__<server>_<tool>; label those by tool and op.
     static String toolLabel(Json.Obj ev) {
         var name = Optional.ofNullable(ev.str("toolName")).orElse("?");

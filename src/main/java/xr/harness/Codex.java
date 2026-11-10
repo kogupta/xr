@@ -130,4 +130,25 @@ public record Codex() implements SessionHarness {
         }
         return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools), Optional.empty(), parsed);
     }
+
+    /// The agent messages and finished commands and MCP calls in order, one line each.
+    @Override
+    public List<String> digest(Path runDir, int n) throws IOException {
+        var log = runDir.resolve("turn-" + n + ".jsonl");
+        var out = new ArrayList<String>();
+        if (!Files.exists(log)) return out;
+        for (var line : Files.readAllLines(log)) {
+            if (line.isBlank() || !line.startsWith("{")) continue;
+            if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev) || !"item.completed".equals(ev.str("type")) || !(ev.get("item") instanceof Json.Obj item)) continue;
+            switch (Optional.ofNullable(item.str("type")).orElse("")) {
+                case "agent_message" -> {
+                    if (item.str("text") != null && !item.str("text").isBlank()) out.add(xr.session.EventLog.say(item.str("text")));
+                }
+                case "command_execution" -> out.add(xr.session.EventLog.tool("Bash: " + item.str("command")));
+                case "mcp_tool_call" -> out.add(xr.session.EventLog.tool("mcp__" + item.str("server") + "_" + item.str("tool")));
+                default -> { }
+            }
+        }
+        return out;
+    }
 }

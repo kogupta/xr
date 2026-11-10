@@ -90,6 +90,7 @@ public final class Commands {
                            [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->
                                              a Claude Code subagent's final report as a session of one ended turn (exit as wait)
                   xr template handoff|advisor|subagent [--kind review|plan|impl] [--title <t>]   a brief template to fill in
+                  xr tail [<id>] [--limit 20]               the latest turn's tool calls and messages, one line each
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
@@ -375,6 +376,24 @@ public final class Commands {
             out.add(m);
         }
         IO.println(Json.write(out));
+    }
+
+    /// `xr tail [<id>] [--limit N]`: the last N (20) tool calls and assistant messages of the session's latest turn, one line each, read from its log by the harness's parser; for checking a running turn without reading the raw log.
+    public static void tail(Flags f) throws IOException {
+        if (f.positional().size() > 1) throw new UserError("usage: xr tail [<id>] [--limit N]");
+        int limit;
+        try {
+            limit = Integer.parseInt(f.get("limit").orElse("20"));
+        } catch (NumberFormatException e) {
+            throw new UserError("--limit takes a number of lines: " + f.get("limit").orElseThrow());
+        }
+        if (limit < 1) throw new UserError("--limit takes a positive number of lines");
+        var review = Reviews.history().find(f.positional().stream().findFirst());
+        var turn = review.latest();
+        var lines = review.harness().digest(review.runDir(), turn.n().value());
+        System.out.printf("%s %s turn %d %s  %d step(s)%s%n", review.kind().key(), review.id(), turn.n().value(), turn.stateKey(), lines.size(),
+                lines.size() > limit ? ", the last " + limit : "");
+        lines.subList(Math.max(0, lines.size() - limit), lines.size()).forEach(IO::println);
     }
 
     public static void list() throws IOException {

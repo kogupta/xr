@@ -127,6 +127,15 @@ class RecordTest {
     }
 
     @Test
+    void tailShowsTheReport() throws Exception {
+        record("review", REVIEW);
+        var t = xr.run("tail", "--limit", "5");
+        assertEquals(0, t.exit(), t.err());
+        assertTrue(t.out().lines().anyMatch(l -> l.startsWith("say   Looked at the change.")), t.out());
+        assertEquals(2, xr.run("tail", "--limit", "0").exit());
+    }
+
+    @Test
     void theTextListIsUnchangedByTheJsonFlags() throws Exception {
         record("review", REVIEW);
         assertEquals(2, xr.run("list", "--attention").exit());

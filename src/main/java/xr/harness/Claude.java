@@ -135,6 +135,30 @@ public record Claude() implements SessionHarness {
                 Optional.ofNullable(structured), parsed);
     }
 
+    /// The assistant's text blocks and tool calls in order, one line each.
+    @Override
+    public List<String> digest(Path runDir, int n) throws IOException {
+        var log = runDir.resolve("turn-" + n + ".jsonl");
+        var out = new ArrayList<String>();
+        if (!Files.exists(log)) return out;
+        for (var line : Files.readAllLines(log)) {
+            if (line.isBlank() || !line.startsWith("{")) continue;
+            if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev) || !"assistant".equals(ev.str("type"))) continue;
+            if (!(ev.get("message") instanceof Json.Obj msg) || !(msg.get("content") instanceof Json.Arr(List<Json> parts))) continue;
+            for (var part : parts) {
+                if (!(part instanceof Json.Obj block)) continue;
+                switch (Optional.ofNullable(block.str("type")).orElse("")) {
+                    case "text" -> {
+                        if (block.str("text") != null && !block.str("text").isBlank()) out.add(xr.session.EventLog.say(block.str("text")));
+                    }
+                    case "tool_use" -> out.add(xr.session.EventLog.tool(toolLabel(block)));
+                    default -> { }
+                }
+            }
+        }
+        return out;
+    }
+
     /// `Bash: <command>`, or the tool name; an IDE facade call is labelled as omp labels it (mcp__idea_facade4j_<tool>).
     static String toolLabel(Json.Obj block) {
         var name = Optional.ofNullable(block.str("name")).orElse("?");

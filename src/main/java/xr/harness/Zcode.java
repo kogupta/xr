@@ -144,6 +144,13 @@ public record Zcode() implements SessionHarness {
         return new TurnResult(Optional.ofNullable(session), response, List.of(), Optional.empty(), true);
     }
 
+    /// zcode writes one final object: its response is the whole digest.
+    @Override
+    public List<String> digest(Path runDir, int n) throws IOException {
+        var text = parse(runDir, n).finalText();
+        return text.isBlank() ? List.of() : List.of(xr.session.EventLog.say(text));
+    }
+
     /// Fails fast when the runtime is missing or renamed the flags xr depends on, instead of
     /// wasting a model turn. Mirrors [Omp#checkOmpFlags].
     public static void checkZcodeFlags() throws IOException, InterruptedException {

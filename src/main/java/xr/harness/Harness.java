@@ -34,6 +34,11 @@ public sealed interface Harness permits SessionHarness, ChoreHarness {
         return EventLog.read(runDir.resolve("turn-" + n + ".jsonl"));
     }
 
+    /// turn N's tool calls and assistant messages in order, one line each (`xr tail`); omp, agy and the fake harness write the same log format
+    default java.util.List<String> digest(Path runDir, int n) throws IOException {
+        return EventLog.digest(runDir.resolve("turn-" + n + ".jsonl"));
+    }
+
     /// the harness named in state or in a `--model` prefix
     static Harness named(String name) {
         return HarnessName.parse(name).harness();

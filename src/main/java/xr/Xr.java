@@ -36,6 +36,7 @@ public final class Xr {
                 case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan"), Kind.Name.PLAN));
                 case "chore" -> System.exit(chore(Flags.parse(rest, "model", "profile", "project", "title", "max-time", "detach", "json", "idem")));
                 case "committee" -> System.exit(Committee.run(Flags.parse(rest, "profiles", "project", "plan", "title", "add-dir", "max-time", "ide")));
+                case "tail" -> tail(Flags.parse(rest, "limit"));
                 case "template" -> Templates.print(Flags.parse(rest, "kind", "title"));
                 case "profiles" -> Profiles.list(Flags.parse(rest, "json"));
                 case "agy-models" -> {

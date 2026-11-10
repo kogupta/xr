@@ -48,6 +48,13 @@ public record CcSubagent() implements SessionHarness {
     public void env(Map<String, String> env, Ide.Nav nav) {
     }
 
+    /// The recorded report, as one message.
+    @Override
+    public List<String> digest(Path runDir, int n) throws IOException {
+        var text = parse(runDir, n).finalText();
+        return text.isBlank() ? List.of() : List.of(xr.session.EventLog.say(text));
+    }
+
     /// The recorded report as the turn's final text; the subagent's agent id, when recorded, is its session id.
     @Override
     public TurnResult parse(Path runDir, int n) throws IOException {

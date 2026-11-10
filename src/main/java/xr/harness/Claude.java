@@ -1,6 +1,7 @@
 package xr.harness;
 
 import xr.cli.UserError;
+import xr.envelope.Envelope;
 import xr.ide.Ide;
 import xr.ide.IntelliJ;
 import xr.json.Json;
@@ -21,7 +22,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
-import static xr.cli.Env.resource;
 import static xr.ide.IntelliJ.facadeConfig;
 
 /// claude -p in stream-json. Every turn carries the same settings: hooks, plugins and the output style are off, and only the project's settings load. A review reads the repo and runs read-only git; impl may edit and runs the brief's `## Build` command. Deny rules win over the project's allow rules, so git writes and file edits stay blocked.
@@ -65,9 +65,8 @@ public record Claude() implements SessionHarness {
                 "--setting-sources", "project", "--model", review.model(), "--effort", turn.thinking().key(),
                 "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
                 "--tools", String.join(",", tools)));
-        if (turn.kind() instanceof Kind.Plan || turn.kind() instanceof Kind.Review) {
-            cmd.addAll(List.of("--json-schema", resource("plan-verdict.schema.json")));
-        }
+        // every turn ends with an envelope: a verdict payload for plan and review turns, a report for impl
+        cmd.addAll(List.of("--json-schema", Envelope.schema(turn.kind().expect())));
         if (turn.nav().ide()) {
             cmd.addAll(List.of("--mcp-config", facadeConfig(review.project()).orElseThrow().toString()));
             IntelliJ.facadeTools(impl).forEach(t -> allow.add("mcp__idea-facade4j__" + t));

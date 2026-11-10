@@ -157,6 +157,25 @@ public sealed interface Envelope {
         return this instanceof Done(var s, Verdict(var v)) ? Optional.of(v) : Optional.empty();
     }
 
+    /// The structured-output schema codex (`--output-schema`) and claude (`--json-schema`) get for a turn: envelope-verdict.schema.json or envelope-report.schema.json, with the verdict sub-schema taken from plan-verdict.schema.json (the `"$plan-verdict.schema.json"` placeholder), so the two never drift.
+    static String schema(Expect expect) throws java.io.IOException {
+        var verdict = Json.parse(xr.cli.Env.resource("plan-verdict.schema.json"));
+        return Json.render(inline(Json.parse(xr.cli.Env.resource(expect.schema())), verdict));
+    }
+
+    private static Json inline(Json j, Json verdict) {
+        return switch (j) {
+            case Json.Str(var s) when s.equals("$plan-verdict.schema.json") -> verdict;
+            case Json.Obj(var fields) -> {
+                var out = new LinkedHashMap<String, Json>();
+                fields.forEach((k, v) -> out.put(k, inline(v, verdict)));
+                yield new Json.Obj(out);
+            }
+            case Json.Arr(var items) -> new Json.Arr(items.stream().map(i -> inline(i, verdict)).toList());
+            default -> j;
+        };
+    }
+
     /// An answer as read: a valid envelope, or the reason it is malformed.
     sealed interface Reading {
         record Valid(Envelope envelope) implements Reading {}

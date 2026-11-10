@@ -1,0 +1,1 @@
+{"sessionId": "zcode-sess-1", "response": "Report text.\n\n```json\n{\"status\": \"question\", \"summary\": \"Read the plan; step 3 needs a choice.\", \"verdict\": null, \"questions\": [{\"id\": \"Q1\", \"question\": \"Keep the old table?\", \"options\": [\"keep\", \"drop\"], \"blocks\": \"step 3\"}], \"blocked\": null, \"report\": null}\n```", "projection": {}}

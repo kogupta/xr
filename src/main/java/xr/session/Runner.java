@@ -158,8 +158,25 @@ public final class Runner {
         var template = resource(kind.nudge());
         // A template marks where the IDE part goes with {{IDE}}; without IDE tools the marker is dropped.
         var ideText = ide ? resource("nudge-ide.md").stripTrailing() : "";
-        var nudge = template.replace("{{IDE}}", ideText).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
+        var nudge = template.replace("{{IDE}}", ideText).replace("{{ENVELOPE}}", envelopeNudge(kind.expect())).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
         Files.writeString(runDir.resolve("nudge.md"), nudge.replace("{{PROJECT}}", project.toString()));
+    }
+
+    /// The envelope instructions every nudge ends with (nudge-envelope.md), with the done payload of this kind of turn.
+    static String envelopeNudge(xr.envelope.Envelope.Expect expect) throws IOException {
+        var template = resource("nudge-envelope.md").stripTrailing();
+        return switch (expect) {
+            case VERDICT -> template
+                    .replace("{{EXAMPLE}}", "{\"status\": \"done\", \"summary\": \"...\", \"verdict\": {\"verdict\": \"REVISE\", \"summary\": \"one sentence\", \"findings\": [...]}, "
+                            + "\"questions\": null, \"blocked\": null, \"report\": null}")
+                    .replace("{{DONE}}", "`verdict` holds the verdict described above. A verdict of BLOCKED (the work needs a decision from the user) goes in a done envelope; status `blocked` is for when you cannot work at all.")
+                    .replace("{{FAILED}}", "");
+            case REPORT -> template
+                    .replace("{{EXAMPLE}}", "{\"status\": \"done\", \"summary\": \"...\", \"verdict\": null, \"questions\": null, \"blocked\": null, "
+                            + "\"report\": {\"files_modified\": [\"src/A.java\"], \"report_path\": null}}")
+                    .replace("{{DONE}}", "`report.files_modified` lists every file you changed; `report_path` names a file with a longer report, or is null.")
+                    .replace("{{FAILED}}", " `report` may list the files you changed before you stopped.");
+        };
     }
 
     /// A new run directory named by the time. Two runs started in the same second (on different harnesses, which lock separately) get a numeric suffix, never the same directory.

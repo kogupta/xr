@@ -15,3 +15,5 @@ Finish with a report:
 1. Files changed, and what changed in each (one line each).
 2. The acceptance command's result.
 3. Anything you could not do, and why.
+
+{{ENVELOPE}}

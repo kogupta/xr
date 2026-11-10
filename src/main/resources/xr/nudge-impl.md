@@ -21,3 +21,5 @@ Finish with a report:
 3. The build/test command you ran and its result: pass/fail, test counts, and every error or warning verbatim.
 4. Deviations from the brief, and anything left undone, with the reason.
 5. Problems you noticed outside the scope (file:line, what is wrong).
+
+{{ENVELOPE}}

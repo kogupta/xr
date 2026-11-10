@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"git diff"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\"status\":\"question\",\"summary\":\"Read the plan; step 3 needs a choice.\",\"verdict\":null,\"questions\":[{\"id\":\"Q1\",\"question\":\"Keep the old table?\",\"options\":[\"keep\",\"drop\"],\"blocks\":\"step 3\"}],\"blocked\":null,\"report\":null}"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}

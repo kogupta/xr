@@ -1,13 +1,13 @@
 package xr.harness;
 
 import xr.cli.UserError;
+import xr.envelope.Envelope;
 import xr.ide.Ide;
 import xr.ide.IntelliJ;
 import xr.json.Json;
 import xr.model.Effort;
 import xr.model.Model;
 import xr.model.ModelCatalog;
-import xr.session.Kind;
 import xr.session.TurnResult;
 import xr.session.TurnSpec;
 
@@ -18,7 +18,6 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static xr.cli.Env.HOME;
-import static xr.cli.Env.resource;
 import static xr.ide.IntelliJ.facadeConfig;
 
 /// codex exec in JSON mode: read-only for reviews and plans, workspace-write for impl. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. IDE tools come from `-c mcp_servers` overrides, since codex runs with --ignore-user-config; codex has no `--ide strict`, because its shell is the only way it reads files.
@@ -54,11 +53,9 @@ public record Codex() implements SessionHarness {
         var last = runDir.resolve("turn-" + turn.n() + "-last.md").toString();
         var config = new ArrayList<>(List.of("-c", "model_reasoning_effort=\"" + turn.thinking().key() + "\""));
         if (turn.nav().ide()) config.addAll(facade(review.project(), turn.kind().edits()));
-        if (turn.kind() instanceof Kind.Plan || turn.kind() instanceof Kind.Review) {
-            // codex reads the schema from a file, so the classpath copy goes into the run directory
-            var schema = Files.writeString(runDir.resolve("plan-verdict.schema.json"), resource("plan-verdict.schema.json"));
-            config.addAll(List.of("--output-schema", schema.toString()));
-        }
+        // every turn ends with an envelope; codex reads the schema from a file, so it goes into the run directory
+        var schema = Files.writeString(runDir.resolve("envelope.schema.json"), Envelope.schema(turn.kind().expect()));
+        config.addAll(List.of("--output-schema", schema.toString()));
         if (review.session().isEmpty()) {
             var prompt = Files.readString(runDir.resolve("nudge.md")) + "\n---\n\n" + turn.message();
             var cmd = new ArrayList<>(List.of("codex", "exec", "--json", "-s", sandbox, "-C", review.project().toString(),

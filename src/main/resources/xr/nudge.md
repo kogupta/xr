@@ -8,12 +8,12 @@ Evidence cites `path:line` relative to the project (or `path:from-to`) and quote
 
 Verdict: AGREE when nothing needs changing ("findings": []), REVISE when one or more findings must be addressed, BLOCKED when the change cannot go ahead without a decision from the user.
 
-End your answer with the verdict as one JSON object in a fenced json block. The block is the last thing in the answer:
+The verdict is one JSON object that goes in the `verdict` key of the envelope below:
 
 ```json
 {"verdict": "REVISE", "summary": "one sentence", "findings": [{"id": "F1", "severity": "major", "claim": "...", "evidence": "src/A.java:42 `return cache.get(key);`", "required_change": "..."}]}
 ```
 
-If your harness gives you this shape as a structured output schema, your final answer is that JSON object only, with no prose and no fence.
+{{ENVELOPE}}
 
 {{IDE}}

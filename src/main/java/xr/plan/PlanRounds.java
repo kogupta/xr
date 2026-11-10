@@ -8,10 +8,17 @@ import xr.markdown.Markdown;
 import xr.session.Review;
 import xr.session.Reviews;
 import xr.session.TurnResult;
+import xr.state.Event;
+import xr.state.History;
+import xr.state.TurnNo;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.util.*;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Optional;
 
 /// The plan review loop between turns: dispositions for the open findings, and the verdict of each round.
 public final class PlanRounds {
@@ -21,11 +28,12 @@ public final class PlanRounds {
     static final java.util.regex.Pattern DISPOSITION = java.util.regex.Pattern.compile("([^:\\s]+):\\s*(\\S+)(?:\\s+-\\s*(.*))?");
 
     /// The `## Dispositions` lines of an `ask` message, checked against the open finding ids before any turn starts.
-    static List<Disposition> dispositions(String message, List<String> open) {
+    static List<Disposition> dispositions(String message, List<FindingId> open) {
+        var openKeys = open.stream().map(FindingId::value).toList();
         var section = Markdown.section(message, "dispositions");
         if (section.isEmpty()) {
             if (open.isEmpty()) return List.of();
-            throw new UserError("the message needs a \"## Dispositions\" section with one line per open finding: " + String.join(", ", open));
+            throw new UserError("the message needs a \"## Dispositions\" section with one line per open finding: " + String.join(", ", openKeys));
         }
         var out = new ArrayList<Disposition>();
         var seen = new java.util.HashSet<String>();
@@ -40,98 +48,86 @@ public final class PlanRounds {
             var resolution = Disposition.Resolution.of(key)
                     .orElseThrow(() -> new UserError("unknown resolution '" + key + "' for " + id + "; valid: accepted, rejected, superseded"));
             if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + key + " -'");
-            if (!open.contains(id)) {
-                throw new UserError(id + " is not an open finding (open: " + (open.isEmpty() ? "none" : String.join(", ", open)) + ")");
+            if (!openKeys.contains(id)) {
+                throw new UserError(id + " is not an open finding (open: " + (open.isEmpty() ? "none" : String.join(", ", openKeys)) + ")");
             }
             if (!seen.add(id)) throw new UserError(id + " has more than one disposition line");
-            out.add(new Disposition(id, resolution, reason));
+            out.add(new Disposition(new FindingId(id), resolution, reason));
         }
-        for (var id : open) {
+        for (var id : openKeys) {
             if (!seen.contains(id)) throw new UserError("no disposition for open finding " + id);
         }
         return List.copyOf(out);
     }
 
     /// The dispositions of an `ask` on a plan review, checked against the last valid verdict's findings. An accepted finding with an unchanged plan only warns.
-    public static List<Disposition> planDispositions(Review review, PlanSpec plan, String message) throws IOException {
-        var last = lastValidVerdict(review.id());
+    public static List<Disposition> planDispositions(History history, Review review, PlanSpec plan, String message) throws IOException {
+        var last = history.lastValidVerdict(review.id());
         var found = dispositions(message, openIds(last));
         var sha = Chore.sha256(Files.readAllBytes(plan.path()));
-        if (last.isPresent() && sha.equals(last.get().str("planSha256"))
+        if (last.isPresent() && last.get().planSha256().equals(Optional.of(sha))
                 && found.stream().anyMatch(d -> d.resolution() == Disposition.Resolution.ACCEPTED)) {
             System.err.println("xr: warning: a finding is accepted but " + plan.path() + " is unchanged since round "
-                    + (int) last.get().num("turn") + "; check that the plan was revised");
+                    + last.get().turn() + "; check that the plan was revised");
         }
         return found;
     }
 
-    /// The verdict events of one review, in order.
-    public static List<Json.Obj> verdicts(String id) throws IOException {
-        return Reviews.events().stream().filter(ev -> "verdict".equals(ev.str("ev")) && id.equals(ev.str("id"))).toList();
+    /// The ids of the findings of a verdict; none when there is no valid verdict yet.
+    public static List<FindingId> openIds(Optional<Event.Verdict> verdict) {
+        return verdict.map(v -> v.findings().stream().map(Finding::id).toList()).orElse(List.of());
     }
 
-    /// The last verdict event that is not malformed: the round whose findings are open.
-    public static Optional<Json.Obj> lastValidVerdict(String id) throws IOException {
-        return verdicts(id).stream().filter(ev -> !"MALFORMED".equals(ev.str("verdict"))).reduce((a, b) -> b);
+    /// After a code review turn: the findings as a verdict event, like a plan round's. A review keeps its harness exit code: a malformed or missing findings block only warns, since the review's text is still the answer.
+    public static int reviewRound(Review review, TurnNo n, int exit, TurnResult events) throws IOException {
+        if (exit != 0) return exit;
+        var recorded = recordVerdict(review, n, events, Optional.empty());
+        recorded.filter(v -> !v.findings().isEmpty()).ifPresent(v -> {
+            IO.println("findings: " + v.findings().stream().map(f -> f.id().value()).collect(java.util.stream.Collectors.joining(",")));
+            IO.println("label them: xr label " + review.id() + " --source <harness:model> F1=accept:verified F2=reject:verified ...");
+        });
+        return exit;
     }
 
-    /// The ids of the findings in a verdict event; none when there is no valid verdict yet.
-    public static List<String> openIds(Optional<Json.Obj> verdict) {
-        if (verdict.isEmpty() || !(verdict.get().get("findings") instanceof Json.Arr(List<Json> items))) return List.of();
-        return items.stream().map(i -> ((Json.Obj) i).str("id")).toList();
+    /// The verdict event of a turn: the structured output when the harness returned one, else the final text. A malformed answer is an event too.
+    static Event.Verdict verdictEvent(Review review, TurnNo n, TurnResult events, Optional<String> planSha, Instant now) {
+        Event.Outcome outcome;
+        try {
+            var verdict = PlanVerdict.parse(events.structured().map(Json::render).orElse(events.finalText()));
+            var checks = new LinkedHashMap<FindingId, EvidenceCheck.Result>();
+            for (var f : verdict.findings()) checks.put(f.id(), EvidenceCheck.check(f.evidence(), review.project()));
+            outcome = new Event.Outcome.Valid(verdict, checks);
+        } catch (MalformedVerdict e) {
+            outcome = new Event.Outcome.Malformed(e.getMessage());
+        }
+        return new Event.Verdict(review.id(), n, Optional.of(now), outcome, planSha);
     }
 
-    static LinkedHashMap<String, Object> findingJson(Finding f) {
-        var m = new LinkedHashMap<String, Object>();
-        m.put("id", f.id());
-        m.put("severity", f.severity().key());
-        m.put("claim", f.claim());
-        m.put("evidence", f.evidence());
-        m.put("required_change", f.requiredChange());
-        return m;
+    /// Appends the verdict event of a turn, a malformed one included, and prints it. Empty when malformed.
+    static Optional<PlanVerdict> recordVerdict(Review review, TurnNo n, TurnResult events, Optional<String> planSha) throws IOException {
+        var ev = verdictEvent(review, n, events, planSha, Instant.now());
+        Reviews.append(ev);
+        switch (ev.outcome()) {
+            case Event.Outcome.Malformed(var error) -> IO.println("verdict: MALFORMED (" + error + ")");
+            case Event.Outcome.Valid(var v, var checks) -> IO.println("verdict: " + v.decision());
+        }
+        return ev.valid();
     }
 
-    public static Map<String, Object> dispositionsEvent(String id, int turn, List<Disposition> items) {
-        var ev = new LinkedHashMap<String, Object>();
-        ev.put("ev", "dispositions");
-        ev.put("id", id);
-        ev.put("turn", turn);
-        ev.put("items", items.stream().map(d -> {
-            var m = new LinkedHashMap<String, Object>();
-            m.put("id", d.id());
-            m.put("resolution", d.resolution().key());
-            m.put("reason", d.reason());
-            return m;
-        }).toList());
-        return ev;
+    /// The dispositions of an `ask` on a code review: optional, but when the message has a `## Dispositions` section it covers every open finding.
+    public static List<Disposition> reviewDispositions(History history, Review review, String message) {
+        if (Markdown.section(message, "dispositions").isEmpty()) return List.of();
+        return dispositions(message, openIds(history.lastValidVerdict(review.id())));
     }
 
     /// After a plan turn: the verdict event (malformed ones included), the next step after a REVISE, and the exit code. 1 when the harness failed, 5 malformed.
-    public static int planRound(Review review, PlanSpec plan, int n, int exit, TurnResult events, String planSha) throws IOException {
+    public static int planRound(Review review, PlanSpec plan, TurnNo n, int exit, TurnResult events, String planSha) throws IOException {
         if (exit != 0) return ExitCode.FAILED.code;
-        var ev = new LinkedHashMap<String, Object>();
-        ev.put("ev", "verdict");
-        ev.put("id", review.id());
-        ev.put("turn", n);
-        PlanVerdict verdict;
-        try {
-            verdict = PlanVerdict.parse(events.structured().map(Json::render).orElse(events.finalText()));
-        } catch (MalformedVerdict e) {
-            ev.put("verdict", "MALFORMED");
-            ev.put("error", e.getMessage());
-            ev.put("planSha256", planSha);
-            Reviews.append(ev);
-            IO.println("verdict: MALFORMED (" + e.getMessage() + ")");
-            return ExitCode.MALFORMED.code;
-        }
-        ev.put("verdict", PlanVerdict.label(verdict));
-        ev.put("summary", verdict.summary());
-        ev.put("findings", PlanVerdict.findingsOf(verdict).stream().map(PlanRounds::findingJson).toList());
-        ev.put("planSha256", planSha);
-        Reviews.append(ev);
-        IO.println("verdict: " + PlanVerdict.label(verdict));
+        var recorded = recordVerdict(review, n, events, Optional.ofNullable(planSha));
+        if (recorded.isEmpty()) return ExitCode.MALFORMED.code;
+        var verdict = recorded.get();
         if (!(verdict instanceof PlanVerdict.Revise)) return PlanVerdict.exitCode(verdict).code;
-        var open = PlanVerdict.findingsOf(verdict).stream().map(Finding::id).toList();
+        var open = verdict.findings().stream().map(f -> f.id().value()).toList();
         IO.println("round " + n + "  open: " + String.join(",", open));
         IO.println("next: xr ask " + review.id() + " @<dispositions file>");
         return ExitCode.REVISE.code;

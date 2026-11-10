@@ -21,7 +21,7 @@ public record Agy() implements Harness {
                 "--disable-slash-commands", "--print-timeout", turn.maxTimeArg()));
         var prompt = turn.message();
         if (review.session().isPresent()) {
-            cmd.addAll(List.of("--conversation", review.session().get()));
+            cmd.addAll(List.of("--conversation", review.session().get().value()));
         } else {
             prompt = Files.readString(turn.runDir().resolve("nudge.md")) + "\n---\n\n" + turn.message();
         }

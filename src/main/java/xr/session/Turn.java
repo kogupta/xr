@@ -1,6 +1,7 @@
 package xr.session;
 
 import xr.model.Effort;
+import xr.state.TurnNo;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -9,8 +10,8 @@ import java.util.Locale;
 import java.util.Optional;
 
 /// One turn of a session. `pidStart` is the start time of the turn's process (absent in old events), so a later process that reuses the pid does not count as this turn. A chore turn has no thinking level.
-public record Turn(int n, Instant started, State state, long pid, Optional<Instant> pidStart, Path log, Optional<Effort> thinking) {
-    sealed interface State {
+public record Turn(TurnNo n, Instant started, State state, long pid, Optional<Instant> pidStart, Path log, Optional<Effort> thinking) {
+    public sealed interface State {
         record Running() implements State {}
 
         record Ended(Instant at, int exit) implements State {}
@@ -37,7 +38,7 @@ public record Turn(int n, Instant started, State state, long pid, Optional<Insta
         return Duration.between(started, state instanceof State.Ended(var at, var exit) ? at : Instant.now());
     }
 
-    Turn ended(Instant at, int exit) {
+    public Turn ended(Instant at, int exit) {
         return new Turn(n, started, new State.Ended(at, exit), pid, pidStart, log, thinking);
     }
 }

@@ -28,6 +28,9 @@ import static xr.ide.IntelliJ.facadeConfig;
 public record Claude() implements SessionHarness {
     static final List<String> READ_ONLY_GIT = List.of("Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
             "Bash(git status:*)", "Bash(git blame:*)");
+    /// dontAsk denies whatever would prompt: reads outside the project (oracle clones in /tmp, sibling worktrees), `git -C`, and rg, which is not in the built-in read-only set.
+    static final List<String> READ_ONLY_EXTRA = List.of("Read(~/depot/**)", "Read(//tmp/**)", "Bash(rg:*)",
+            "Bash(git -C * diff:*)", "Bash(git -C * log:*)", "Bash(git -C * show:*)", "Bash(git -C * status:*)", "Bash(git -C * blame:*)");
     static final List<String> GIT_WRITES = List.of("Bash(git * --output*)", "Bash(git commit:*)", "Bash(git push:*)",
             "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git restore:*)");
     static final List<Effort> LEVELS = List.of(Effort.LOW, Effort.MEDIUM, Effort.HIGH, Effort.XHIGH, Effort.MAX);
@@ -48,6 +51,7 @@ public record Claude() implements SessionHarness {
         // With --ide strict the facade is the only search: no Grep or Glob, and Bash keeps only the rules below.
         var tools = new ArrayList<>(turn.nav() == Ide.Nav.IDE_ONLY ? List.of("Read", "Bash") : List.of("Read", "Grep", "Glob", "Bash"));
         var allow = new ArrayList<>(READ_ONLY_GIT);
+        allow.addAll(READ_ONLY_EXTRA);
         var deny = new ArrayList<>(GIT_WRITES);
         if (impl) {
             tools.addAll(List.of("Edit", "Write", "NotebookEdit"));
@@ -61,7 +65,7 @@ public record Claude() implements SessionHarness {
                 "--setting-sources", "project", "--model", review.model(), "--effort", turn.thinking().key(),
                 "--append-system-prompt", Files.readString(runDir.resolve("nudge.md")),
                 "--tools", String.join(",", tools)));
-        if (turn.kind() instanceof Kind.Plan) {
+        if (turn.kind() instanceof Kind.Plan || turn.kind() instanceof Kind.Review) {
             cmd.addAll(List.of("--json-schema", resource("plan-verdict.schema.json")));
         }
         if (turn.nav().ide()) {
@@ -76,7 +80,7 @@ public record Claude() implements SessionHarness {
         cmd.addAll(allow);
         cmd.add("--disallowedTools");
         cmd.addAll(deny);
-        review.session().ifPresent(id -> cmd.addAll(List.of("--resume", id)));
+        review.session().ifPresent(id -> cmd.addAll(List.of("--resume", id.value())));
         cmd.add("--"); // the message follows `--` so the variadic flags above cannot take it
         cmd.add(turn.message());
         return cmd;

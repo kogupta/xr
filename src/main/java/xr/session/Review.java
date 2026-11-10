@@ -1,14 +1,16 @@
 package xr.session;
 
 import xr.harness.Harness;
+import xr.state.ReviewId;
+import xr.state.SessionId;
 
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
-/// One session and its turns: a review, impl or plan session in omp, codex, claude or zcode, or a chore in agy. `session` is the harness's session id, known after the first turn ends.
-public record Review(String id, Kind kind, String model, Path project, List<Path> addDirs, String title, Path runDir, Optional<String> session,
-              List<Turn> turns) {
+/// One session and its turns: a review, impl or plan session in omp, codex, claude or zcode, or a chore in agy. `session` is the harness's session id, known after the first turn ends. [xr.state.History] folds it from the event log.
+public record Review(ReviewId id, Kind kind, String model, Path project, List<Path> addDirs, String title, Path runDir, Optional<SessionId> session,
+                     List<Turn> turns) {
     public boolean running() {
         return !turns.isEmpty() && turns.getLast().status() == Turn.Status.RUNNING;
     }
@@ -26,7 +28,12 @@ public record Review(String id, Kind kind, String model, Path project, List<Path
         return new Review(id, kind, model, project, List.copyOf(dirs), title, runDir, session, turns);
     }
 
-    Review withSession(String s) {
+    public Review withSession(SessionId s) {
         return new Review(id, kind, model, project, addDirs, title, runDir, Optional.of(s), turns);
+    }
+
+    /// The number the next turn gets.
+    public xr.state.TurnNo nextTurn() {
+        return turns.isEmpty() ? xr.state.TurnNo.FIRST : turns.getLast().n().next();
     }
 }

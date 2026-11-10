@@ -6,6 +6,8 @@ import xr.cli.UserError;
 import xr.harness.Agy;
 import xr.ide.Ide;
 import xr.plan.Disposition;
+import xr.state.Event;
+import xr.state.SessionId;
 
 import java.io.IOException;
 import java.lang.ProcessBuilder.Redirect;
@@ -18,14 +20,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 import static xr.cli.Env.resource;
-import static xr.plan.PlanRounds.dispositionsEvent;
 import static xr.plan.PlanRounds.planRound;
+import static xr.plan.PlanRounds.reviewRound;
 import static xr.session.Reviews.STATE;
 
 /// Runs one turn of a session in its harness: the launch lock, the run directory, the process and its time limit.
@@ -39,8 +39,8 @@ public final class Runner {
     /// Owner rule: never more than one omp session at a time, across all reviews; likewise one agy session (agy's terms ask for human-paced use). An omp session and an agy chore may run side by side.
     static void ensureNoneRunning(Review review) throws IOException {
         var running = Reviews.all().values().stream()
-                .filter(r -> r.running() && r.harness().name().equals(review.harness().name()))
-                .map(Review::id).toList();
+                .filter(r -> r.running() && r.harness().id() == review.harness().id())
+                .map(r -> r.id().value()).toList();
         if (!running.isEmpty()) {
             throw new UserError("another " + review.harness().name() + " session is running (" + String.join(", ", running)
                     + "); only one at a time. Wait for it to finish (xr status <id>).");
@@ -96,27 +96,20 @@ public final class Runner {
                 return 0;
             }
             proc = pb.start();
-            var startEv = new LinkedHashMap<String, Object>(Map.of("ev", "start", "id", review.id(), "turn", n, "ts", Instant.now().toString(),
-                    "pid", proc.pid(), "log", log.toString(), "addDirs", review.addDirs().stream().map(Path::toString).toList()));
+            Event.TurnSettings settings = switch (turn) {
+                case TurnSpec.Agent a -> new Event.TurnSettings.Agent(a.thinking(), a.kind().ide());
+                case TurnSpec.Chore c -> new Event.TurnSettings.Chore();
+            };
+            var opening = n.isFirst()
+                    ? Optional.of(new Event.Opening(review.kind(), review.model(), review.project(), review.title(), runDir)) : Optional.<Event.Opening>empty();
             // With the pid's start time, a later process that reuses the pid is not taken for this turn (see Turn#status).
-            proc.info().startInstant().ifPresent(t -> startEv.put("pidStart", t.toString()));
-            if (turn instanceof TurnSpec.Agent a) {
-                startEv.put("thinking", a.thinking().key());
-                startEv.put("ide", a.kind().ide().key());
-            }
-            if (n == 1) {
-                startEv.putAll(Map.of("model", review.model(), "project", review.project().toString(), "title", review.title(),
-                        "runDir", runDir.toString(), "kind", review.kind().key(), "harness", harness.name()));
-                if (review.kind() instanceof Kind.Plan p) {
-                    startEv.put("plan", p.spec().path().toString());
-                }
-            }
-            Reviews.append(startEv);
-            if (!dispositions.isEmpty()) Reviews.append(dispositionsEvent(review.id(), n, dispositions));
+            Reviews.append(new Event.Start(review.id(), n, Instant.now(), proc.pid(), proc.info().startInstant(), log, Optional.of(review.addDirs()), settings,
+                    opening));
+            if (!dispositions.isEmpty()) Reviews.append(new Event.Dispositions(review.id(), n, dispositions));
         } finally {
             lock.channel().close(); // releases the launch lock
         }
-        System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind().key(), review.id(), n, proc.pid(), log);
+        System.err.printf("xr: %s %s turn %d running (pid %d, log %s)%n", review.kind().key(), review.id(), n.value(), proc.pid(), log);
 
         var limit = turn.maxTime().plus(KILL_GRACE);
         int exit;
@@ -127,25 +120,23 @@ public final class Runner {
             proc.destroyForcibly();
             proc.waitFor();
             exit = ExitCode.TIMED_OUT.code;
-            System.err.printf("xr: %s %s turn %d killed after %ds (--max-time %s plus %ds grace)%n", review.kind().key(), review.id(), n,
+            System.err.printf("xr: %s %s turn %d killed after %ds (--max-time %s plus %ds grace)%n", review.kind().key(), review.id(), n.value(),
                     limit.toSeconds(), turn.maxTimeArg(), KILL_GRACE.toSeconds());
         }
-        var events = harness.parse(runDir, n);
-        var endEv = new LinkedHashMap<String, Object>(Map.of("ev", "end", "id", review.id(), "turn", n,
-                "ts", Instant.now().toString(), "exit", exit));
-        events.sessionId().ifPresent(s -> endEv.put("session", s));
-        Reviews.append(endEv);
+        var events = harness.parse(runDir, n.value());
+        Reviews.append(new Event.End(review.id(), n, Instant.now(), exit, events.sessionId().map(SessionId::new)));
 
-        System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind().key(), review.id(), n, exit, events.toolCalls().size(),
+        System.out.printf("%s %s turn %d exit=%d tools=%d%s%n%n", review.kind().key(), review.id(), n.value(), exit, events.toolCalls().size(),
                 nav.ide() ? "  nav: " + navMix(events.toolCalls()) : "");
         var text = events.finalText();
         IO.println(text.isBlank() ? "(no assistant text; see " + runDir.resolve("turn-" + n + ".err") + ")" : text);
         return switch (review.kind()) {
             case Kind.Plan p -> planRound(review, p.spec(), n, exit, events, planSha);
+            case Kind.Review r -> reviewRound(review, n, exit, events);
             case Kind.Agent a -> exit;
             case Kind.Chore c -> {
                 // The chore's own report is not trusted: xr checks the tree and runs the acceptance command itself.
-                var verdict = Chore.verify(review.project(), runDir, n);
+                var verdict = Chore.verify(review.project(), runDir, n.value());
                 IO.println();
                 IO.println(verdict.report());
                 yield exit == 0 && verdict.passed() ? ExitCode.OK.code : ExitCode.FAILED.code;

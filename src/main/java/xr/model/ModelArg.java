@@ -1,28 +1,62 @@
 package xr.model;
 
-import xr.harness.Harness;
 import xr.cli.UserError;
+import xr.harness.HarnessName;
+import xr.harness.Omp;
+import xr.harness.SessionHarness;
 
 import java.util.Optional;
 
-/// `--model` as typed: `<harness>:<model>` names the harness, a bare id (`provider/id`) names none.
-public record ModelArg(Optional<String> harness, String model) {
-    public static ModelArg parse(String arg) {
-        var colon = arg.indexOf(':');
-        var slash = arg.indexOf('/');
-        if (colon < 0 || (slash >= 0 && slash < colon)) return new ModelArg(Optional.empty(), arg);
-        var harness = arg.substring(0, colon);
-        if (!Harness.NAMES.contains(harness)) {
-            throw new UserError("unknown harness '" + harness + "'; valid: " + String.join(", ", Harness.NAMES));
+/// `--model` as typed: `<harness>:<model>` names the harness, a bare id (`provider/id`) names none. A colon after the first slash is part of the id.
+public sealed interface ModelArg {
+    String model();
+
+    record Bare(String model) implements ModelArg {
+        public Bare {
+            if (model == null || model.isBlank()) throw new UserError("--model needs a model id");
         }
-        return new ModelArg(Optional.of(harness), arg.substring(colon + 1));
     }
 
-    /// The model id without its prefix; a prefix must name the harness that this command runs.
-    public String forHarness(String want) {
-        if (harness.isPresent() && !harness.get().equals(want)) {
-            throw new UserError("--model " + harness.get() + ":" + model + " does not match this command; it takes " + want + ": or a bare id");
+    record Prefixed(HarnessName harness, String model) implements ModelArg {
+        public Prefixed {
+            java.util.Objects.requireNonNull(harness, "harness");
+            if (model == null || model.isBlank()) throw new UserError("--model " + harness.key() + ": needs a model id after the colon");
         }
-        return model;
+    }
+
+    /// A session's harness with the model id it runs.
+    record ForSession(SessionHarness harness, String model) {}
+
+    static ModelArg parse(String arg) {
+        var colon = arg.indexOf(':');
+        var slash = arg.indexOf('/');
+        if (colon < 0 || (slash >= 0 && slash < colon)) return new Bare(arg);
+        return new Prefixed(HarnessName.parse(arg.substring(0, colon)), arg.substring(colon + 1));
+    }
+
+    default Optional<HarnessName> prefix() {
+        return switch (this) {
+            case Bare b -> Optional.empty();
+            case Prefixed p -> Optional.of(p.harness());
+        };
+    }
+
+    /// The harness and model of a review, impl or plan session: a bare id runs in omp, and an `agy:` prefix is refused.
+    static ForSession forSession(String arg) {
+        var parsed = parse(arg);
+        SessionHarness harness = switch (parsed) {
+            case Bare b -> new Omp();
+            case Prefixed p -> SessionHarness.named(p.harness().key());
+        };
+        return new ForSession(harness, parsed.model());
+    }
+
+    /// The agy model of a chore: a prefix must be `agy:`.
+    static String forChore(String arg) {
+        var parsed = parse(arg);
+        if (parsed instanceof Prefixed(var h, var m) && h != HarnessName.AGY) {
+            throw new UserError("--model " + h.key() + ":" + m + " does not match this command; it takes agy: or a bare id");
+        }
+        return parsed.model();
     }
 }

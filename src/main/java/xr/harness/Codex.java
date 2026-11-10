@@ -54,7 +54,7 @@ public record Codex() implements SessionHarness {
         var last = runDir.resolve("turn-" + turn.n() + "-last.md").toString();
         var config = new ArrayList<>(List.of("-c", "model_reasoning_effort=\"" + turn.thinking().key() + "\""));
         if (turn.nav().ide()) config.addAll(facade(review.project(), turn.kind().edits()));
-        if (turn.kind() instanceof Kind.Plan) {
+        if (turn.kind() instanceof Kind.Plan || turn.kind() instanceof Kind.Review) {
             // codex reads the schema from a file, so the classpath copy goes into the run directory
             var schema = Files.writeString(runDir.resolve("plan-verdict.schema.json"), resource("plan-verdict.schema.json"));
             config.addAll(List.of("--output-schema", schema.toString()));
@@ -68,7 +68,7 @@ public record Codex() implements SessionHarness {
             return cmd;
         }
         // resume has no -s and no -C: the sandbox is a config override, and the process directory is the project
-        var cmd = new ArrayList<>(List.of("codex", "exec", "resume", review.session().get(), "--json",
+        var cmd = new ArrayList<>(List.of("codex", "exec", "resume", review.session().get().value(), "--json",
                 "-c", "sandbox_mode=\"" + sandbox + "\"", "--ignore-user-config", "--skip-git-repo-check", "-o", last,
                 "-m", review.model()));
         cmd.addAll(config);
@@ -98,6 +98,10 @@ public record Codex() implements SessionHarness {
     }
 
     public void env(Map<String, String> env, Ide.Nav nav) {
+    }
+
+    public Optional<String> refuses(Ide mode) {
+        return mode == Ide.STRICT ? Optional.of("--ide strict cannot take the shell away from codex; use --ide require") : Optional.empty();
     }
 
     /// The thread id from `thread.started`, the last agent message, and the command and MCP calls (labelled like omp's).

@@ -13,6 +13,7 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 - `xr chore --project <abs git dir> <brief.md>`: run an agy chore; the brief must declare `## Files` and a fenced shell command under `## Acceptance`. xr checks changed-file scope, unchanged HEAD/branch and acceptance after every turn.
 - `xr ask <id> <message | @file>`: continue a session.
 - `xr list`, `xr status <id>` and `xr result <id>`: inspect sessions and their output.
+- `xr label <id> --source <harness:model> F1=accept:verified` and `xr calib [--outcome <git repo>]`: label review findings and compare reviewers (below).
 
 Run `xr` without arguments for the full command syntax.
 
@@ -51,6 +52,22 @@ Each resolution is `accepted`, `rejected` or `superseded`, and every line needs 
 Exit codes for `xr plan` and for `xr ask` on a plan session: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 1 run failed, 2 usage.
 
 `xr verdict-check <file>` reads a saved final answer with the same rules and exits with the same codes. The cases under `src/test/resources/fixtures/verdict` cover each one.
+
+## Review findings and calibration
+
+A code review (`xr start`) ends with the same verdict block as a plan review, and codex and claude get the same schema. xr records it as a verdict event. A review keeps its harness exit code: a malformed or missing block prints `verdict: MALFORMED` and the review text still counts. `xr ask` on a review may carry a `## Dispositions` section; when it does, it must cover every open finding.
+
+Evidence cites `path:line` and quotes the code there. When xr records a verdict, it checks every finding's evidence against the files and stores `evidenceCheck` on the finding: `verified` (the lines exist and each quote is near them), `quote-mismatch`, `bad-ref` (missing file or line past the end) or `no-ref`. Plan findings get the same check.
+
+`xr label <id> --source <harness:model> F1=accept:verified F2=reject:unverified` records an agent's judgement of a review's or plan's findings; all xr traffic is agent-to-agent, so labels come from agents. `--source` names the labelling agent, and each item carries its basis: `verified` (the labeller re-checked the cited code itself), `outcome` or `unverified`. xr refuses a label whose source is the reviewer's own model, through any harness (`omp:openai-codex/gpt-6.1-sol` and `codex:gpt-6.1-sol` are the same model).
+
+`xr calib` prints one row per reviewer (kind, harness, model, effort): findings, the evidence-check share, the orchestrator's dispositions, the independent labels and their precision once a reviewer has 30 of them, then the labels per source. An independent label has basis `verified` or `outcome` and comes from another model; `unverified` and self-graded labels are listed per source and never counted. The orchestrator's dispositions are not a precision measure either: it accepted 314 of 326 plan findings in its first month.
+
+`xr calib --outcome <git repo>` adds the outcome check for the reviews whose project is in that repository. For each finding the orchestrator accepted, it diffs the last commit at or before the verdict against HEAD and counts the finding as an independent accept when the diff changes lines within 3 of a cited `path:line` range. No change says nothing, so the check never rejects; uncommitted changes do not count, and it runs read-only git commands only.
+
+## Event log
+
+`reviews.jsonl` holds one JSON object per line: `start` and `end` per turn, `verdict` per review or plan round, `dispositions` with the `xr ask` that answers a round, and `label`. Every shape xr has written still reads. A line that does not parse, or does not fit its session (a later turn with no turn-1 start, an agent turn in a chore), is skipped, and every command that reads the log prints one warning with the count and the first line numbers.
 
 ## IDE navigation
 

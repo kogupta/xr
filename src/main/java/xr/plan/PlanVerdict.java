@@ -4,49 +4,133 @@ import xr.cli.ExitCode;
 import xr.json.Json;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
-/// The verdict a plan reviewer ends its answer with (nudge-plan.md, plan-verdict.schema.json). Text that does not parse into one of these is malformed and is never read as AGREE.
+/// The verdict a reviewer ends its answer with (nudge.md, nudge-plan.md, plan-verdict.schema.json). Text that does not parse into one of these is malformed and is never read as AGREE.
+///
+/// [#fromJson] is the one place a verdict object is checked: the properties the schema requires and no others, the enums, AGREE with no findings and REVISE or BLOCKED with at least one, and unique finding ids. The records repeat the last two rules, so a verdict built in code cannot break them either.
 public sealed interface PlanVerdict {
+    /// The top-level JSON property names of the schema.
+    List<String> FIELDS = List.of("verdict", "summary", "findings");
+
     String summary();
 
-    record Agree(String summary) implements PlanVerdict {}
+    record Agree(String summary) implements PlanVerdict {
+        public Agree {
+            Objects.requireNonNull(summary, "summary");
+        }
+    }
 
-    /// `findings` is never empty.
-    record Revise(String summary, List<Finding> findings) implements PlanVerdict {}
+    /// `findings` is never empty and its ids are unique.
+    record Revise(String summary, List<Finding> findings) implements PlanVerdict {
+        public Revise {
+            Objects.requireNonNull(summary, "summary");
+            findings = checked(Decision.REVISE, findings);
+        }
+    }
 
-    /// `findings` is never empty.
-    record Blocked(String summary, List<Finding> findings) implements PlanVerdict {}
+    /// `findings` is never empty and its ids are unique.
+    record Blocked(String summary, List<Finding> findings) implements PlanVerdict {
+        public Blocked {
+            Objects.requireNonNull(summary, "summary");
+            findings = checked(Decision.BLOCKED, findings);
+        }
+    }
 
-    /// The whole text when it is one JSON object, else the last fenced json block of it.
-    static PlanVerdict parse(String text) {
-        var obj = object(text);
-        var verdict = field(obj, "verdict");
-        var summary = field(obj, "summary");
-        var findings = findings(obj);
-        return switch (verdict) {
-            case "AGREE" -> {
-                if (!findings.isEmpty()) throw malformed("AGREE with " + findings.size() + " finding(s)");
+    /// The `verdict` values of plan-verdict.schema.json.
+    enum Decision {
+        AGREE, REVISE, BLOCKED;
+
+        public static Optional<Decision> of(String key) {
+            return Arrays.stream(values()).filter(d -> d.name().equals(key)).findFirst();
+        }
+    }
+
+    private static List<Finding> checked(Decision d, List<Finding> findings) {
+        var copy = List.copyOf(findings);
+        if (copy.isEmpty()) throw new MalformedVerdict(d + " with no findings");
+        var ids = new HashSet<FindingId>();
+        for (var f : copy) {
+            if (!ids.add(f.id())) throw new MalformedVerdict("duplicate finding id " + f.id());
+        }
+        return copy;
+    }
+
+    static PlanVerdict of(Decision decision, String summary, List<Finding> findings) {
+        return switch (decision) {
+            case AGREE -> {
+                if (!findings.isEmpty()) throw new MalformedVerdict("AGREE with " + findings.size() + " finding(s)");
                 yield new Agree(summary);
             }
-            case "REVISE" -> {
-                if (findings.isEmpty()) throw malformed("REVISE with no findings");
-                yield new Revise(summary, findings);
-            }
-            case "BLOCKED" -> {
-                if (findings.isEmpty()) throw malformed("BLOCKED with no findings");
-                yield new Blocked(summary, findings);
-            }
-            default -> throw malformed("unknown verdict '" + verdict + "'");
+            case REVISE -> new Revise(summary, findings);
+            case BLOCKED -> new Blocked(summary, findings);
         };
     }
 
-    static String label(PlanVerdict v) {
-        return switch (v) {
-            case Agree a -> "AGREE";
-            case Revise r -> "REVISE";
-            case Blocked b -> "BLOCKED";
+    default Decision decision() {
+        return switch (this) {
+            case Agree a -> Decision.AGREE;
+            case Revise r -> Decision.REVISE;
+            case Blocked b -> Decision.BLOCKED;
         };
+    }
+
+    default List<Finding> findings() {
+        return switch (this) {
+            case Agree a -> List.of();
+            case Revise r -> r.findings();
+            case Blocked b -> b.findings();
+        };
+    }
+
+    /// The whole text when it is one JSON object, else the last fenced json block of it.
+    static PlanVerdict parse(String text) {
+        return fromJson(object(text));
+    }
+
+    /// A model's structured output: exactly the schema's properties.
+    static PlanVerdict fromJson(Json.Obj obj) {
+        return fromJson(obj, Set.of(), Set.of());
+    }
+
+    /// `extraTop` and `extraFinding` are the property names allowed besides the schema's: the event log stores a verdict next to `ev`, `id` and `turn`, and each finding with its `evidenceCheck`.
+    static PlanVerdict fromJson(Json.Obj obj, Set<String> extraTop, Set<String> extraFinding) {
+        var verdict = field(obj, "verdict");
+        var summary = field(obj, "summary");
+        var findings = findings(obj, extraFinding);
+        noOtherFields(obj, FIELDS, extraTop, "the verdict");
+        var decision = Decision.of(verdict).orElseThrow(() -> malformed("unknown verdict '" + verdict + "'"));
+        return of(decision, summary, findings);
+    }
+
+    /// The schema's JSON for this verdict, the properties in schema order.
+    static Map<String, Object> toJson(PlanVerdict v) {
+        var m = new LinkedHashMap<String, Object>();
+        m.put("verdict", v.decision().name());
+        m.put("summary", v.summary());
+        m.put("findings", v.findings().stream().map(PlanVerdict::toJson).toList());
+        return m;
+    }
+
+    static LinkedHashMap<String, Object> toJson(Finding f) {
+        var m = new LinkedHashMap<String, Object>();
+        m.put("id", f.id().value());
+        m.put("severity", f.severity().key());
+        m.put("claim", f.claim());
+        m.put("evidence", f.evidence());
+        m.put("required_change", f.requiredChange());
+        return m;
+    }
+
+    static String label(PlanVerdict v) {
+        return v.decision().name();
     }
 
     /// The exit code of a valid verdict (malformed answers are handled by planRound).
@@ -59,11 +143,7 @@ public sealed interface PlanVerdict {
     }
 
     static List<Finding> findingsOf(PlanVerdict v) {
-        return switch (v) {
-            case Agree a -> List.of();
-            case Revise r -> r.findings();
-            case Blocked b -> b.findings();
-        };
+        return v.findings();
     }
 
     private static MalformedVerdict malformed(String why) {
@@ -110,19 +190,31 @@ public sealed interface PlanVerdict {
         return obj.str(key);
     }
 
-    private static List<Finding> findings(Json.Obj obj) {
+    private static void noOtherFields(Json.Obj obj, List<String> fields, Set<String> extra, String what) {
+        for (var key : obj.fields().keySet()) {
+            if (!fields.contains(key) && !extra.contains(key)) throw malformed(what + " has a field the schema does not allow: '" + key + "'");
+        }
+    }
+
+    private static List<Finding> findings(Json.Obj obj, Set<String> extra) {
         if (!(obj.get("findings") instanceof Json.Arr(List<Json> items))) throw malformed("field 'findings' is missing or not an array");
         var out = new ArrayList<Finding>();
-        var ids = new java.util.HashSet<String>();
+        var ids = new HashSet<FindingId>();
         for (var item : items) {
             if (!(item instanceof Json.Obj f)) throw malformed("a finding is not an object");
-            var id = field(f, "id");
-            if (id.isBlank()) throw malformed("a finding has an empty id");
+            var raw = field(f, "id");
+            FindingId id;
+            try {
+                id = new FindingId(raw);
+            } catch (IllegalArgumentException e) {
+                throw malformed(raw.isBlank() ? "a finding has an empty id" : e.getMessage());
+            }
             var severity = field(f, "severity");
             var finding = new Finding(id, Finding.Severity.of(severity)
                     .orElseThrow(() -> malformed("finding " + id + " has unknown severity '" + severity + "'")),
                     field(f, "claim"), field(f, "evidence"), field(f, "required_change"));
-            if (!ids.add(finding.id())) throw malformed("duplicate finding id " + finding.id());
+            noOtherFields(f, Finding.FIELDS, extra, "finding " + id);
+            if (!ids.add(id)) throw malformed("duplicate finding id " + id);
             out.add(finding);
         }
         return List.copyOf(out);

@@ -5,6 +5,7 @@ import xr.cli.Flags;
 import xr.cli.UserError;
 import xr.harness.AgyModels;
 import xr.model.ModelCache;
+import xr.session.Kind;
 
 import java.util.List;
 
@@ -25,9 +26,9 @@ public final class Xr {
                 case "models" -> models(Flags.parse(rest, "harness", "refresh"));
                 case "preflight" -> preflight(Flags.parse(rest, "project"));
                 case "facade" -> System.exit(facade(Flags.parse(rest, "project")));
-                case "start" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), "review"));
-                case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), "impl"));
-                case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan"), "plan"));
+                case "start" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.REVIEW));
+                case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.IMPL));
+                case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan"), Kind.Name.PLAN));
                 case "chore" -> System.exit(chore(Flags.parse(rest, "model", "project", "title", "max-time")));
                 case "agy-models" -> {
                     if (Flags.parse(rest, "refresh").get("refresh").isPresent()) ModelCache.expire("agy");
@@ -41,6 +42,8 @@ public final class Xr {
                     list();
                 }
                 case "verdict-check" -> System.exit(verdictCheck(Flags.parse(rest)));
+                case "label" -> label(Flags.parse(rest, "source"));
+                case "calib" -> calib(Flags.parse(rest, "outcome"));
                 default -> {
                     usage();
                     System.exit(ExitCode.USAGE.code);

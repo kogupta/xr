@@ -2,6 +2,7 @@ package xr.session;
 
 import xr.ide.Ide;
 import xr.model.Effort;
+import xr.state.TurnNo;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -10,7 +11,7 @@ import java.time.Duration;
 public sealed interface TurnSpec {
     Review review();
 
-    int n();
+    TurnNo n();
 
     String message();
 
@@ -25,8 +26,8 @@ public sealed interface TurnSpec {
         return maxTime().toSeconds() + "s";
     }
 
-    record Agent(Review review, Kind.Agent kind, int n, String message, Effort thinking, Duration maxTime, Ide.Nav nav)
+    record Agent(Review review, Kind.Agent kind, TurnNo n, String message, Effort thinking, Duration maxTime, Ide.Nav nav)
             implements TurnSpec {}
 
-    record Chore(Review review, int n, String message, Duration maxTime) implements TurnSpec {}
+    record Chore(Review review, TurnNo n, String message, Duration maxTime) implements TurnSpec {}
 }

@@ -42,7 +42,7 @@ public record Omp() implements SessionHarness {
         var sessions = runDir.resolve("sessions");
         Files.createDirectories(sessions);
         cmd.addAll(List.of("--session-dir", sessions.toString()));
-        review.session().ifPresent(s -> cmd.addAll(List.of("--resume", s)));
+        review.session().ifPresent(s -> cmd.addAll(List.of("--resume", s.value())));
         cmd.add(turn.message());
         return cmd;
     }

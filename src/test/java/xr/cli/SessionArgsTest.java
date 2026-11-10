@@ -1,0 +1,172 @@
+package xr.cli;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import xr.harness.Claude;
+import xr.harness.Codex;
+import xr.harness.HarnessName;
+import xr.harness.Omp;
+import xr.harness.Zcode;
+import xr.ide.Ide;
+import xr.model.Effort;
+import xr.model.ModelArg;
+import xr.plan.PlanSpec;
+import xr.session.Kind;
+import xr.state.TurnNo;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class SessionArgsTest {
+    @TempDir
+    Path project;
+
+    Flags session(String... args) {
+        return Flags.parse(List.of(args), Commands.SESSION_FLAGS, "plan");
+    }
+
+    @Test
+    void flags() {
+        var f = Flags.parse(List.of("--model", "m", "--json", "pos", "--turn=3", "two"), "model", "json", "turn");
+        assertEquals(Optional.of("m"), f.get("model"));
+        assertEquals(Optional.of("true"), f.get("json"));
+        assertEquals(Optional.of("3"), f.get("turn"));
+        assertEquals(List.of("pos", "two"), f.positional());
+        assertThrows(UserError.class, () -> Flags.parse(List.of("--modle", "m"), "model"), "a typo is an error, not an unused flag");
+        assertThrows(UserError.class, () -> Flags.parse(List.of("--model"), "model"), "a flag without its value");
+        assertThrows(UserError.class, () -> f.required("project", "hint"));
+    }
+
+    @Test
+    void durationsAndTurnNumbers() {
+        assertEquals(Duration.ofSeconds(90), Args.maxTime("90s"));
+        assertEquals(Duration.ofMinutes(45), Args.maxTime("45m"));
+        assertEquals(Duration.ofHours(2), Args.maxTime("2h"));
+        for (var bad : List.of("45", "m", "1.5h", "-3m", "0s", "99999999999999999999h", "1001h", "45 m")) {
+            assertThrows(UserError.class, () -> Args.maxTime(bad), bad);
+        }
+        assertEquals(new TurnNo(2), Args.turnNumber("2"));
+        assertThrows(UserError.class, () -> Args.turnNumber("0"));
+        assertThrows(UserError.class, () -> Args.turnNumber("two"));
+    }
+
+    @Test
+    void addDirsMustBeExistingAbsoluteDirectories() throws IOException {
+        var sub = Files.createDirectories(project.resolve("sub"));
+        assertEquals(List.of(project, sub), Args.addDirs(project + "," + sub));
+        assertThrows(UserError.class, () -> Args.addDirs("relative/dir"));
+        assertThrows(UserError.class, () -> Args.addDirs(project.resolve("missing").toString()));
+    }
+
+    @Test
+    void modelArgs() {
+        assertEquals(new ModelArg.Bare("openai-codex/gpt-6.1-sol"), ModelArg.parse("openai-codex/gpt-6.1-sol"));
+        assertEquals(new ModelArg.Bare("provider/acct:x"), ModelArg.parse("provider/acct:x"), "a colon after a slash is part of the id");
+        assertThrows(UserError.class, () -> ModelArg.parse("account:x/y"), "a colon before any slash names a harness");
+        assertEquals(new ModelArg.Prefixed(HarnessName.CLAUDE, "opus"), ModelArg.parse("claude:opus"));
+        assertEquals(new ModelArg.Prefixed(HarnessName.OMP, "account:zai/GLM-5.3"), ModelArg.parse("omp:account:zai/GLM-5.3"));
+        assertThrows(UserError.class, () -> ModelArg.parse("gemini:pro"));
+        assertThrows(UserError.class, () -> ModelArg.parse("claude:"));
+        assertInstanceOf(Omp.class, ModelArg.forSession("openai-codex/gpt-6.1-sol").harness(), "a bare id runs in omp");
+        assertInstanceOf(Codex.class, ModelArg.forSession("codex:gpt-6.1-sol").harness());
+        assertThrows(UserError.class, () -> ModelArg.forSession("agy:gemini"), "agy runs chores only");
+        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("agy:gemini-3.8-flash-medium"));
+        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("gemini-3.8-flash-medium"));
+        assertThrows(UserError.class, () -> ModelArg.forChore("claude:opus"));
+    }
+
+    @Test
+    void enumsParseTheirKeys() {
+        assertEquals(Effort.XHIGH, Effort.parse("xhigh"));
+        assertThrows(UserError.class, () -> Effort.parse("HIGH"));
+        assertEquals(Ide.STRICT, Ide.parse("strict"));
+        assertThrows(UserError.class, () -> Ide.parse("maybe"));
+        for (var n : Kind.Name.values()) assertEquals(Optional.of(n), Kind.Name.of(n.key()));
+    }
+
+    @Test
+    void startParsesIntoAKind() throws IOException {
+        var a = SessionArgs.Start.parse(session("--model", "codex:gpt-6.1-sol", "--thinking", "high", "--project", project.toString(), "--ide", "require",
+                "--max-time", "20m", "--title", "T", "brief.md"), Kind.Name.REVIEW);
+        assertEquals(new Kind.Review(new Codex(), Ide.REQUIRE), a.kind());
+        assertEquals("gpt-6.1-sol", a.model());
+        assertEquals(Effort.HIGH, a.thinking());
+        assertEquals(Duration.ofMinutes(20), a.maxTime());
+        assertEquals(Optional.of("T"), a.title());
+        var impl = SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "max", "--project", project.toString(), "-"), Kind.Name.IMPL);
+        assertEquals(new Kind.Impl(new Claude(), Ide.AUTO), impl.kind());
+        assertEquals(Duration.ofMinutes(90), impl.maxTime(), "impl defaults to 90m");
+    }
+
+    @Test
+    void aPlanReadsItsPlanFileAndAddsItsDirectory(@TempDir Path elsewhere) throws IOException {
+        var planFile = Files.writeString(elsewhere.resolve("PLAN.md"), "plan");
+        var a = SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "high", "--project", project.toString(), "--plan", planFile.toString(),
+                "b.md"), Kind.Name.PLAN);
+        assertEquals(new Kind.Plan(new Claude(), Ide.AUTO, new PlanSpec(planFile)), a.kind());
+        assertEquals(List.of(elsewhere), a.addDirs());
+        assertThrows(UserError.class, () -> SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "high", "--project", project.toString(), "b.md"),
+                Kind.Name.PLAN), "--plan is required");
+        assertThrows(UserError.class, () -> SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "high", "--project", project.toString(),
+                "--plan", elsewhere.resolve("none.md").toString(), "b.md"), Kind.Name.PLAN));
+    }
+
+    @Test
+    void combinationsXrCannotRunAreRefusedAtParse() {
+        var base = List.of("--thinking", "high", "--project", project.toString());
+        var strictCodex = assertThrows(UserError.class, () -> SessionArgs.Start.parse(session(concat(base, "--model", "codex:m", "--ide", "strict", "b.md")),
+                Kind.Name.REVIEW));
+        assertEquals("--ide strict cannot take the shell away from codex; use --ide require", strictCodex.getMessage());
+        for (var mode : List.of("require", "strict")) {
+            assertThrows(UserError.class, () -> SessionArgs.Start.parse(session(concat(base, "--model", "zcode:p/m", "--ide", mode, "b.md")), Kind.Name.IMPL), mode);
+        }
+        assertThrows(UserError.class, () -> SessionArgs.Start.parse(session(concat(base, "--model", "claude:opus", "a.md", "b.md")), Kind.Name.REVIEW),
+                "one brief");
+        assertThrows(UserError.class, () -> SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "high", "--project", "relative", "b.md"),
+                Kind.Name.REVIEW));
+        assertThrows(UserError.class, () -> SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "warm", "--project", project.toString(), "b.md"),
+                Kind.Name.REVIEW));
+        // a chore command has no --thinking or --ide flag at all
+        assertThrows(UserError.class, () -> Flags.parse(List.of("--thinking", "high"), "model", "project", "title", "max-time"));
+    }
+
+    @Test
+    void choreArgs() {
+        var c = SessionArgs.Chore.parse(Flags.parse(List.of("--project", project.toString(), "b.md"), "model", "project", "title", "max-time"));
+        assertEquals("gemini-3.8-flash-medium", c.model());
+        assertEquals(Duration.ofMinutes(30), c.maxTime());
+    }
+
+    @Test
+    void askOverridesFitTheSessionKind() {
+        var thinking = SessionArgs.Ask.parse(Flags.parse(List.of("r1", "msg", "--thinking", "low"), "thinking", "add-dir", "max-time", "ide"));
+        assertEquals(Optional.of("r1"), thinking.id());
+        assertThrows(UserError.class, () -> thinking.forKind(new Kind.Chore()));
+        var ide = SessionArgs.Ask.parse(Flags.parse(List.of("msg", "--ide", "strict"), "thinking", "add-dir", "max-time", "ide"));
+        assertEquals(Optional.empty(), ide.id());
+        assertThrows(UserError.class, () -> ide.forKind(new Kind.Chore()));
+        assertThrows(UserError.class, () -> ide.forKind(new Kind.Review(new Codex(), Ide.AUTO)), "strict on codex");
+        assertThrows(UserError.class, () -> ide.forKind(new Kind.Review(new Zcode(), Ide.AUTO)), "strict on zcode");
+        var turn = (SessionArgs.Ask.Turn.Agent) ide.forKind(new Kind.Review(new Claude(), Ide.OFF));
+        assertEquals(Ide.STRICT, turn.kind().ide());
+        assertEquals(Optional.empty(), turn.thinking());
+        var keep = (SessionArgs.Ask.Turn.Agent) thinking.forKind(new Kind.Impl(new Omp(), Ide.REQUIRE));
+        assertEquals(Ide.REQUIRE, keep.kind().ide(), "ask keeps the session's ide mode");
+        assertEquals(Optional.of(Effort.LOW), keep.thinking());
+        assertInstanceOf(SessionArgs.Ask.Turn.Chore.class, SessionArgs.Ask.parse(Flags.parse(List.of("msg"), "thinking")).forKind(new Kind.Chore()));
+        assertThrows(UserError.class, () -> SessionArgs.Ask.parse(Flags.parse(List.of(), "thinking")));
+        assertThrows(UserError.class, () -> SessionArgs.Ask.parse(Flags.parse(List.of("a", "b", "c"), "thinking")));
+    }
+
+    static String[] concat(List<String> base, String... more) {
+        var all = new java.util.ArrayList<>(base);
+        all.addAll(List.of(more));
+        return all.toArray(String[]::new);
+    }
+}

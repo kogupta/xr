@@ -9,7 +9,7 @@ Check the plan for:
 
 Finding ids stay stable across rounds. Number your findings F1, F2, and so on. In a later round, keep the id of every finding that is still open. Give a new id, the next unused number, only to a new problem. Do not renumber. Leave a finding out of the list only when the plan now resolves it. If the planner rejected a finding and you still think it holds, keep it with its id and say why in the evidence.
 
-For each finding give: id; severity (blocking: the plan cannot work as written; major: a step or criterion will fail or cannot be tested; minor: wording or detail); claim; evidence (the plan's text, or the repository file and line that contradicts it); and required_change in one sentence.
+For each finding give: id; severity (blocking: the plan cannot work as written; major: a step or criterion will fail or cannot be tested; minor: wording or detail); claim; evidence (`path:line` of the plan or the repository file that shows it, with the text there quoted in backticks, copied exactly; xr checks each citation against the file); and required_change in one sentence.
 
 Verdict:
 - AGREE: no open findings. Use "findings": [].

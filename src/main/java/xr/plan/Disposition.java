@@ -2,10 +2,17 @@ package xr.plan;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 
-/// One line of a `## Dispositions` section: `<id>: <accepted|rejected|superseded> - <reason>`.
-public record Disposition(String id, Resolution resolution, String reason) {
+/// One line of a `## Dispositions` section: `<id>: <accepted|rejected|superseded> - <reason>`. The reason is never blank.
+public record Disposition(FindingId id, Resolution resolution, String reason) {
+    public Disposition {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(resolution, "resolution");
+        if (reason == null || reason.isBlank()) throw new IllegalArgumentException("disposition " + id + " has no reason");
+    }
+
     public enum Resolution {
         ACCEPTED, REJECTED, SUPERSEDED;
 
@@ -13,7 +20,7 @@ public record Disposition(String id, Resolution resolution, String reason) {
             return name().toLowerCase(Locale.ROOT);
         }
 
-        static Optional<Resolution> of(String key) {
+        public static Optional<Resolution> of(String key) {
             return Arrays.stream(values()).filter(r -> r.key().equals(key)).findFirst();
         }
     }

@@ -1,0 +1,49 @@
+package xr.harness;
+
+import xr.cli.UserError;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+
+/// The harness names as `--model` prefixes, `--source` values and the event log spell them.
+public enum HarnessName {
+    OMP, AGY, CODEX, CLAUDE, ZCODE;
+
+    public String key() {
+        return name().toLowerCase(Locale.ROOT);
+    }
+
+    public static List<String> keys() {
+        return Arrays.stream(values()).map(HarnessName::key).toList();
+    }
+
+    public static Optional<HarnessName> of(String key) {
+        return Arrays.stream(values()).filter(h -> h.key().equals(key)).findFirst();
+    }
+
+    public static HarnessName parse(String key) {
+        return of(key).orElseThrow(() -> new UserError("unknown harness '" + key + "'; valid: " + String.join(", ", keys())));
+    }
+
+    public Harness harness() {
+        return switch (this) {
+            case OMP -> new Omp();
+            case AGY -> new Agy();
+            case CODEX -> new Codex();
+            case CLAUDE -> new Claude();
+            case ZCODE -> new Zcode();
+        };
+    }
+
+    public static HarnessName of(Harness h) {
+        return switch (h) {
+            case Omp o -> OMP;
+            case Agy a -> AGY;
+            case Codex c -> CODEX;
+            case Claude c -> CLAUDE;
+            case Zcode z -> ZCODE;
+        };
+    }
+}

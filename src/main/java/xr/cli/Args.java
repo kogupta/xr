@@ -1,5 +1,7 @@
 package xr.cli;
 
+import xr.state.TurnNo;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,22 +34,26 @@ public final class Args {
         return dirs;
     }
 
-    /// `--max-time` as omp and agy take it: a number with s, m or h.
+    /// `--max-time` as omp and agy take it: a positive number with s, m or h, at most 1000h.
     static Duration maxTime(String value) {
-        var m = java.util.regex.Pattern.compile("(\\d+)([smh])").matcher(value);
+        var m = java.util.regex.Pattern.compile("(\\d{1,9})([smh])").matcher(value);
         if (!m.matches()) throw new UserError("--max-time takes a number with s, m or h (45m, 2h): " + value);
         var n = Long.parseLong(m.group(1));
-        return switch (m.group(2)) {
+        var d = switch (m.group(2)) {
             case "s" -> Duration.ofSeconds(n);
             case "m" -> Duration.ofMinutes(n);
             default -> Duration.ofHours(n);
         };
+        if (d.isZero() || d.compareTo(MAX_TIME_LIMIT) > 0) throw new UserError("--max-time must be more than 0 and at most 1000h: " + value);
+        return d;
     }
 
-    static int turnNumber(String value) {
+    static final Duration MAX_TIME_LIMIT = Duration.ofHours(1000);
+
+    static TurnNo turnNumber(String value) {
         try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException e) {
+            return new TurnNo(Integer.parseInt(value));
+        } catch (IllegalArgumentException e) {
             throw new UserError("--turn takes a turn number: " + value);
         }
     }

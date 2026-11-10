@@ -78,11 +78,17 @@ public record Zcode() implements SessionHarness {
         if (!turn.kind().edits()) {
             cmd.addAll(List.of("--disallowed-tools", "Edit,Write"));
         }
-        review.session().ifPresent(s -> cmd.addAll(List.of("--resume", s)));
+        review.session().ifPresent(s -> cmd.addAll(List.of("--resume", s.value())));
         if (!review.addDirs().isEmpty()) {
             System.err.println("xr: zcode has no --add-dir flag; the session may not read outside " + review.project());
         }
         return cmd;
+    }
+
+    /// The runtime's headless mode has no facade wiring yet (its MCP config source is unverified); require and strict would promise tools the session cannot have.
+    public Optional<String> refuses(Ide mode) {
+        return mode == Ide.REQUIRE || mode == Ide.STRICT
+                ? Optional.of("--ide " + mode.key() + ": the zcode harness has no IDE facade wiring yet; use --ide auto or off") : Optional.empty();
     }
 
     public void env(Map<String, String> env, Ide.Nav nav) {

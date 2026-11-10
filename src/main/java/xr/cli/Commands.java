@@ -10,9 +10,11 @@ import xr.ide.Ide;
 import xr.ide.IntelliJ;
 import xr.json.Json;
 import xr.model.Effort;
-import xr.model.ModelArg;
 import xr.model.ModelCache;
+import xr.plan.Calibration;
 import xr.plan.Disposition;
+import xr.plan.FindingId;
+import xr.plan.Outcome;
 import xr.plan.MalformedVerdict;
 import xr.plan.PlanSpec;
 import xr.plan.PlanVerdict;
@@ -20,6 +22,12 @@ import xr.session.Kind;
 import xr.session.Review;
 import xr.session.Reviews;
 import xr.session.TurnSpec;
+import xr.state.AgentRef;
+import xr.state.Event;
+import xr.state.EventCodec;
+import xr.state.ReviewId;
+import xr.state.SessionId;
+import xr.state.TurnNo;
 
 import java.io.IOException;
 import java.lang.ProcessBuilder.Redirect;
@@ -39,9 +47,6 @@ public final class Commands {
     private Commands() {}
 
     public static final List<String> SESSION_FLAGS = List.of("model", "thinking", "project", "title", "add-dir", "max-time", "ide");
-
-    /// The agy model for chores unless `--model` says otherwise (owner's choice, 2026-10-02).
-    static final String DEFAULT_CHORE_MODEL = "gemini-3.8-flash-medium";
 
     public static void usage() {
         System.err.println("""
@@ -79,6 +84,12 @@ public final class Commands {
                   xr status [<review-id>]
                   xr result [<review-id>] [--turn N]
                   xr list
+                  xr label <review-id> --source <harness:model> F1=accept:verified F2=reject:unverified ...
+                                             an agent's judgement of a plan or code review's findings; basis verified (re-checked
+                                             the cited code), outcome or unverified; the reviewer's own model may not label
+                  xr calib [--outcome <git repo>]            per reviewer: findings, evidence check, dispositions, independent labels,
+                                             precision, labels by source; --outcome counts accepted findings whose cited lines
+                                             a later commit in that repo changed
                   XR_NO_IDE=1 xr start|impl|ask ...          same as --ide off (docs-only work, no IDE tools)
                   xr facade [--project <abs dir>] <tool> [<json args>]   one IdeaFacade4J call (find, symbol, diagnostics, test, ...)
                 review-id defaults to the most recent review.""");
@@ -96,62 +107,41 @@ public final class Commands {
     }
 
     /// A review, impl or plan session in omp, codex, claude or zcode (see [Kind]).
-    public static int start(Flags f, String kindKey) throws IOException, InterruptedException {
-        var asked = ModelArg.parse(f.required("model", "pick one from `xr models`"));
-        var harness = asked.harness().map(SessionHarness::named).orElse(new Omp());
-        var thinking = Effort.parse(f.required("thinking", "pick a level listed for the model in `xr models`"));
-        var project = projectDir(f, "absolute path of the repo to work in");
-        if (f.positional().size() != 1) {
-            throw new UserError("start takes exactly one brief file (or - for stdin)");
-        }
-        var mode = requestedIde(f, Ide.AUTO);
-        Kind.Agent kind = switch (kindKey) {
-            case "impl" -> new Kind.Impl(harness, mode);
-            case "plan" -> new Kind.Plan(harness, mode, PlanSpec.parse(f));
-            default -> new Kind.Review(harness, mode);
-        };
-        var addDirs = new ArrayList<>(f.get("add-dir").map(Args::addDirs).orElse(List.of()));
-        // the reviewer must read the plan file, which often lives outside the project
-        if (kind instanceof Kind.Plan p && !p.spec().path().startsWith(project) && !addDirs.contains(p.spec().path().getParent())) {
-            addDirs.add(p.spec().path().getParent());
-        }
-        var maxTime = f.get("max-time").map(Args::maxTime).orElse(kind.defaultMaxTime());
+    public static int start(Flags f, Kind.Name name) throws IOException, InterruptedException {
+        var args = SessionArgs.Start.parse(f, name);
+        var kind = args.kind();
+        var harness = kind.harness();
         if (harness instanceof Omp) checkOmpFlags();
         if (harness instanceof Zcode) Zcode.checkZcodeFlags();
-        var resolved = harness.resolve(asked.model(), thinking);
-        var nav = nav(kind, project);
-        var brief = readArg(f.positional().getFirst(), true);
+        var resolved = harness.resolve(args.model(), args.thinking());
+        var nav = nav(kind, args.project());
+        var brief = readArg(args.brief(), true);
         if (harness instanceof Claude && kind instanceof Kind.Impl) Claude.build(brief); // refuses before any model turn
 
         var runDir = newRunDir();
         Files.writeString(runDir.resolve("brief.md"), brief);
-        var review = new Review(runDir.getFileName().toString(), kind, resolved.id(), project, addDirs,
-                f.get("title").orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
+        var review = new Review(ReviewId.of(runDir.getFileName().toString()), kind, resolved.id(), args.project(), args.addDirs(),
+                args.title().orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
         var message = kind instanceof Kind.Plan p ? "Plan file: " + p.spec().path() + "\n\n" + brief : brief;
-        return runTurn(new TurnSpec.Agent(review, kind, 1, message, thinking, maxTime, nav), List.of());
+        return runTurn(new TurnSpec.Agent(review, kind, TurnNo.FIRST, message, args.thinking(), args.maxTime(), nav), List.of());
     }
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result itself after every turn (see [Chore#verify]).
     public static int chore(Flags f) throws IOException, InterruptedException {
-        var model = f.get("model").map(m -> ModelArg.parse(m).forHarness("agy")).orElse(DEFAULT_CHORE_MODEL);
-        var project = projectDir(f, "absolute path of the git repo to work in");
-        if (f.positional().size() != 1) {
-            throw new UserError("chore takes exactly one brief file (or - for stdin)");
-        }
-        var kind = new Kind.Chore();
-        var maxTime = f.get("max-time").map(Args::maxTime).orElse(kind.defaultMaxTime());
+        var args = SessionArgs.Chore.parse(f);
+        var model = args.model();
         if (!AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
         }
-        var brief = readArg(f.positional().getFirst(), true);
+        var brief = readArg(args.brief(), true);
         Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
 
         var runDir = newRunDir();
         Files.writeString(runDir.resolve("brief.md"), brief);
-        Chore.Baseline.capture(project).save(runDir);
-        var review = new Review(runDir.getFileName().toString(), kind, model, project, List.of(),
-                f.get("title").orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
-        return runTurn(new TurnSpec.Chore(review, 1, brief, maxTime), List.of());
+        Chore.Baseline.capture(args.project()).save(runDir);
+        var review = new Review(ReviewId.of(runDir.getFileName().toString()), new Kind.Chore(), model, args.project(), List.of(),
+                args.title().orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
+        return runTurn(new TurnSpec.Chore(review, TurnNo.FIRST, brief, args.maxTime()), List.of());
     }
 
     public static void preflight(Flags f) throws IOException, InterruptedException {
@@ -217,51 +207,47 @@ public final class Commands {
     }
 
     public static int ask(Flags f) throws IOException, InterruptedException {
-        var pos = f.positional();
-        if (pos.isEmpty() || pos.size() > 2) {
-            throw new UserError("ask takes [<review-id>] <message | @file>");
-        }
-        var review = Reviews.find(pos.size() == 2 ? pos.getFirst() : null);
+        var args = SessionArgs.Ask.parse(f);
+        var history = Reviews.history();
+        var review = history.find(args.id());
         if (review.session().isEmpty()) {
             throw new UserError("review " + review.id() + " has no session id yet (first turn still running or failed)");
         }
         if (review.running()) {
             throw new UserError("review " + review.id() + " is still running; wait for it to finish");
         }
-        var message = readArg(pos.getLast(), false);
-        var n = review.turns().size() + 1;
-        if (f.get("add-dir").isPresent()) {
+        var message = readArg(args.message(), false);
+        var n = review.nextTurn();
+        if (!args.addDirs().isEmpty()) {
             var dirs = new java.util.LinkedHashSet<>(review.addDirs());
-            dirs.addAll(addDirs(f.get("add-dir").get()));
+            dirs.addAll(args.addDirs());
             review = review.withAddDirs(List.copyOf(dirs));
         }
-        var maxTime = f.get("max-time").map(Args::maxTime).orElse(review.kind().defaultMaxTime());
-        switch (review.kind()) {
-            case Kind.Chore c -> {
-                if (f.get("thinking").isPresent()) {
-                    throw new UserError("a chore has no --thinking: the agy model id carries its effort; start a new chore with another --model");
-                }
-                if (f.get("ide").isPresent()) throw new UserError("a chore has no --ide: it runs in agy without IDE tools");
+        var maxTime = args.maxTime().orElse(review.kind().defaultMaxTime());
+        switch (args.forKind(review.kind())) {
+            case SessionArgs.Ask.Turn.Chore c -> {
                 return runTurn(new TurnSpec.Chore(review, n, message, maxTime), List.of());
             }
-            case Kind.Agent agent -> {
-                var dispositions = List.<Disposition>of();
-                if (agent instanceof Kind.Plan p) {
-                    dispositions = planDispositions(review, p.spec(), message);
+            case SessionArgs.Ask.Turn.Agent(var kind, var askedThinking) -> {
+                var dispositions = switch (kind) {
+                    case Kind.Review r -> reviewDispositions(history, review, message);
+                    case Kind.Plan p -> planDispositions(history, review, p.spec(), message);
+                    case Kind.Impl i -> List.<Disposition>of();
+                };
+                if (kind instanceof Kind.Plan p) {
                     message = "Plan file (read it again, the planner may have changed it): " + p.spec().path() + "\n\n" + message;
                 }
                 Effort thinking;
-                if (f.get("thinking").isPresent()) {
-                    if (agent.harness() instanceof Omp) checkOmpFlags();
-                    if (agent.harness() instanceof Zcode) Zcode.checkZcodeFlags();
-                    thinking = Effort.parse(f.get("thinking").get());
-                    agent.harness().resolve(review.model(), thinking);
+                if (askedThinking.isPresent()) {
+                    if (kind.harness() instanceof Omp) checkOmpFlags();
+                    if (kind.harness() instanceof Zcode) Zcode.checkZcodeFlags();
+                    thinking = askedThinking.get();
+                    kind.harness().resolve(review.model(), thinking);
                 } else {
                     var id = review.id();
                     thinking = review.turns().getLast().thinking()
                             .orElseThrow(() -> new UserError("the last turn of " + id + " has no thinking level; pass --thinking"));
                 }
-                var kind = agent.withIde(requestedIde(f, agent.ide()));
                 review = review.withKind(kind);
                 return runTurn(new TurnSpec.Agent(review, kind, n, message, thinking, maxTime, nav(kind, review.project())), dispositions);
             }
@@ -269,20 +255,21 @@ public final class Commands {
     }
 
     public static void status(Flags f) throws IOException {
-        var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
+        var history = Reviews.history();
+        var review = history.find(f.positional().stream().findFirst());
         var turn = review.turns().getLast();
-        var events = review.harness().parse(review.runDir(), turn.n());
+        var events = review.harness().parse(review.runDir(), turn.n().value());
         System.out.printf("%-8s %s  %s%n", review.kind().key(), review.id(), review.title());
         System.out.printf("model    %s  thinking=%s%n", review.model(), turn.thinking().map(Effort::key).orElse("-"));
         System.out.printf("project  %s%n", review.project());
-        System.out.printf("session  %s%n", review.session().orElse("-"));
-        System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n(), turn.status().key(), turn.elapsed().toSeconds());
+        System.out.printf("session  %s%n", review.session().map(SessionId::value).orElse("-"));
+        System.out.printf("turn     %d  state=%s  elapsed=%ds%n", turn.n().value(), turn.status().key(), turn.elapsed().toSeconds());
         if (review.kind() instanceof Kind.Plan) {
-            var verdicts = verdicts(review.id());
-            var last = verdicts.isEmpty() ? "none" : verdicts.getLast().str("verdict");
-            var open = openIds(lastValidVerdict(review.id()));
-            System.out.printf("round    %d  last=%s  open=%s%n", turn.n(), last,
-                    open.isEmpty() ? "-" : String.join(",", open));
+            var verdicts = history.verdicts(review.id());
+            var last = verdicts.isEmpty() ? "none" : verdicts.getLast().label();
+            var open = openIds(history.lastValidVerdict(review.id()));
+            System.out.printf("round    %d  last=%s  open=%s%n", turn.n().value(), last,
+                    open.isEmpty() ? "-" : String.join(",", open.stream().map(FindingId::value).toList()));
         }
         if (review.kind() instanceof Kind.Agent a && a.ide() != Ide.OFF) {
             System.out.printf("nav      %s%n", navMix(events.toolCalls()));
@@ -293,18 +280,21 @@ public final class Commands {
     }
 
     public static void result(Flags f) throws IOException {
-        var review = Reviews.find(f.positional().isEmpty() ? null : f.positional().getFirst());
+        var history = Reviews.history();
+        var review = history.find(f.positional().stream().findFirst());
         if (f.get("json").isPresent()) {
-            if (!(review.kind() instanceof Kind.Plan)) throw new UserError("--json prints a plan verdict; review " + review.id() + " is not a plan");
-            var verdicts = verdicts(review.id());
+            if (!(review.kind() instanceof Kind.Plan || review.kind() instanceof Kind.Review)) {
+                throw new UserError("--json prints the verdict of a plan or code review; " + review.id() + " is a " + review.kind().key());
+            }
+            var verdicts = history.verdicts(review.id());
             if (verdicts.isEmpty()) throw new UserError("review " + review.id() + " has no verdict yet");
-            IO.println(Json.render(verdicts.getLast()));
+            IO.println(EventCodec.render(verdicts.getLast()));
             return;
         }
-        var n = f.get("turn").map(Args::turnNumber).orElse(review.turns().size());
-        var turn = review.turns().stream().filter(t -> t.n() == n).findFirst()
+        var n = f.get("turn").map(Args::turnNumber).orElse(review.turns().getLast().n());
+        var turn = review.turns().stream().filter(t -> t.n().equals(n)).findFirst()
                 .orElseThrow(() -> new UserError("no turn " + n + " in review " + review.id()));
-        var text = review.harness().parse(review.runDir(), n).finalText();
+        var text = review.harness().parse(review.runDir(), n.value()).finalText();
         IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.status().key() + ")" : text);
     }
 
@@ -319,10 +309,56 @@ public final class Commands {
     /// The mode asked for on the command line, else `fallback` (start defaults to auto; ask keeps the session's mode). It is stored as asked: XR_NO_IDE=1 only turns IDE tools off for this invocation (see [xr.ide.IntelliJ#nav]).
     static Ide requestedIde(Flags f, Ide fallback) {
         var asked = f.get("ide").map(Ide::parse);
-        if (asked.isPresent() && asked.get() != Ide.OFF && "1".equals(System.getenv("XR_NO_IDE"))) {
-            System.err.println("xr: XR_NO_IDE=1 overrides --ide " + asked.get().key() + "; running without IDE tools");
-        }
+        asked.ifPresent(Commands::warnIfNoIde);
         return asked.orElse(fallback);
+    }
+
+    static void warnIfNoIde(Ide asked) {
+        if (asked != Ide.OFF && "1".equals(System.getenv("XR_NO_IDE"))) {
+            System.err.println("xr: XR_NO_IDE=1 overrides --ide " + asked.key() + "; running without IDE tools");
+        }
+    }
+
+    /// `xr label <id> --source <harness:model> F1=accept:verified F2=reject:unverified`: an agent's judgement of a review's findings, the labels `xr calib` scores reviewers by. The reviewer's own model may not label its findings.
+    public static void label(Flags f) throws IOException {
+        if (f.positional().size() < 2) {
+            throw new UserError("usage: xr label <review-id> --source <harness:model> <finding id>=accept|reject:verified|outcome|unverified ...");
+        }
+        var source = AgentRef.parse(f.required("source", "the labelling agent as <harness>:<model>, e.g. claude:opus"));
+        var history = Reviews.history();
+        var review = history.find(f.positional().stream().findFirst());
+        var reviewer = history.opening(review.id()).orElseThrow().reviewer();
+        Calibration.checkNotSelf(source, reviewer, review.id());
+        var known = new LinkedHashSet<FindingId>();
+        for (var v : history.verdicts(review.id())) v.findings().forEach(x -> known.add(x.id()));
+        var items = Calibration.parseLabels(f.positional().subList(1, f.positional().size()), known);
+        Reviews.append(new Event.Label(review.id(), java.time.Instant.now(), source, items));
+        IO.println("labelled " + items.size() + " finding(s) of " + review.id());
+    }
+
+    /// `xr calib [--outcome <git repo>]`: per reviewer, findings, the share whose evidence checks out, the orchestrator's dispositions, independent labels and precision, then the labels per source. `--outcome` adds the outcome check for the reviews whose project is in that repo.
+    public static void calib(Flags f) throws IOException, InterruptedException {
+        var history = Reviews.history();
+        Set<Calibration.FindingKey> changed = Set.of();
+        if (f.get("outcome").isPresent()) {
+            changed = Outcome.changed(Calibration.outcomeCandidates(history), Path.of(f.get("outcome").get()).toAbsolutePath().normalize());
+        }
+        var rows = Calibration.rows(history, changed);
+        System.out.printf("%-7s %-7s %-34s %-7s %8s %9s %12s %10s %6s%n", "kind", "harness", "model", "effort", "findings", "evidence", "orch a/r/s", "indep a/r", "prec");
+        rows.forEach((r, row) -> System.out.printf("%-7s %-7s %-34s %-7s %8d %9s %12s %10s %6s%n", r.kind(), r.harness(), r.model(), r.effort(), row.findings,
+                row.verifiedShare().isPresent() ? String.format("%d/%d", row.verified, row.checked) : "-",
+                row.accepted + "/" + row.rejected + "/" + row.superseded, row.independentAccepted + "/" + row.independentRejected,
+                row.precision().isPresent() ? String.format("%.2f", row.precision().getAsDouble()) : "n<" + Calibration.MIN_LABELS));
+        var bySource = new ArrayList<String>();
+        rows.forEach((r, row) -> row.sources.forEach((source, t) -> bySource.add(String.format("  %-7s %-7s %-34s %-7s %-40s %d/%d  unverified=%d%s", r.kind(), r.harness(),
+                r.model(), r.effort(), source, t.accepted, t.rejected, t.unverified, t.self ? "  self: not counted" : ""))));
+        if (!bySource.isEmpty()) {
+            IO.println("labels by source (a/r with basis verified or outcome):");
+            bySource.forEach(IO::println);
+        }
+        IO.println("evidence: findings whose cited path:line exists and quote matches / findings with a citation (checked when recorded).");
+        IO.println("orch: the orchestrator's dispositions, not independent. indep: labels with basis verified or outcome from another model,");
+        IO.println("  plus accepted findings whose cited lines a later commit changed (--outcome <git repo>). Label: xr label <id> --source <harness:model> F1=accept:verified.");
     }
 
     /// `xr verdict-check <file>`: the verdict of a saved final answer, read the way `xr plan` reads one. Exit 0, 3, 4 or 5.

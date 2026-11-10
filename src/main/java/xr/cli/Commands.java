@@ -53,7 +53,7 @@ import static xr.session.Runner.newRunDir;
 public final class Commands {
     private Commands() {}
 
-    public static final List<String> SESSION_FLAGS = List.of("model", "thinking", "project", "title", "add-dir", "max-time", "ide", "detach", "json", "idem");
+    public static final List<String> SESSION_FLAGS = List.of("model", "thinking", "profile", "project", "title", "add-dir", "max-time", "ide", "detach", "json", "idem");
 
     public static void usage() {
         System.err.println("""
@@ -80,6 +80,9 @@ public final class Commands {
                            finding: `F1: accepted|rejected|superseded - <reason>`
                   xr verdict-check <file>                    the verdict of a saved final answer (exit 0, 3, 4 or 5)
                   xr envelope-check <file | -> --kind plan|review|impl|chore   a saved final answer (or stdin) against the envelope rules (exit 0 or 5)
+                  xr profiles [--json]                       the named model+thinking bundles of ~/.config/xr/profiles.json, with xr calib's
+                                             figures for each profile's model; --profile <name> on start, impl, plan, chore and ask
+                                             stands for its --model and --thinking (a typed --model or --thinking with it is an error)
                   xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir>
                            [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->
                                              a Claude Code subagent's final report as a session of one ended turn (exit as wait)
@@ -129,13 +132,14 @@ public final class Commands {
     }
 
     /// A review, impl or plan session in omp, codex, claude or zcode (see [Kind]).
-    public static int start(Flags f, Kind.Name name) throws IOException, InterruptedException {
-        var opts = Turns.Options.parse(f);
+    public static int start(Flags typed, Kind.Name name) throws IOException, InterruptedException {
+        var opts = Turns.Options.parse(typed);
         // a retried request gets its first receipt before any check of the model, the project or IntelliJ
-        var brief = f.positional().size() == 1 ? readArg(f.positional().getFirst(), true) : "";
-        var idem = opts.idem(name.key(), f, List.of(brief));
+        var brief = typed.positional().size() == 1 ? readArg(typed.positional().getFirst(), true) : "";
+        var idem = opts.idem(name.key(), typed, List.of(brief));
         var replayed = Turns.replayed(idem, opts);
         if (replayed.isPresent()) return replayed.get();
+        var f = Profiles.expand(typed, name);
         var args = SessionArgs.Start.parse(f, name);
         var kind = args.kind();
         var harness = kind.harness();
@@ -161,13 +165,13 @@ public final class Commands {
     }
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result itself after every turn (see [Chore#verify]).
-    public static int chore(Flags f) throws IOException, InterruptedException {
-        var opts = Turns.Options.parse(f);
-        var brief = f.positional().size() == 1 ? readArg(f.positional().getFirst(), true) : "";
-        var idem = opts.idem("chore", f, List.of(brief));
+    public static int chore(Flags typed) throws IOException, InterruptedException {
+        var opts = Turns.Options.parse(typed);
+        var brief = typed.positional().size() == 1 ? readArg(typed.positional().getFirst(), true) : "";
+        var idem = opts.idem("chore", typed, List.of(brief));
         var replayed = Turns.replayed(idem, opts);
         if (replayed.isPresent()) return replayed.get();
-        var args = SessionArgs.Chore.parse(f);
+        var args = SessionArgs.Chore.parse(Profiles.expand(typed, Kind.Name.CHORE));
         var model = args.model();
         if (args.harness() instanceof xr.harness.Agy && !AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
@@ -254,8 +258,9 @@ public final class Commands {
         var idem = opts.idem("ask", f, List.of(message));
         var replayed = Turns.replayed(idem, opts);
         if (replayed.isPresent()) return replayed.get();
-        var args = SessionArgs.Ask.parse(f);
-        var found = Reviews.history().find(args.id());
+        var asTyped = SessionArgs.Ask.parse(f);
+        var found = Reviews.history().find(asTyped.id());
+        var args = f.get("profile").isPresent() ? SessionArgs.Ask.parse(Profiles.expandAsk(f, found)) : asTyped;
         var id = found.id();
         var turnKind = args.forKind(found.kind());
         Optional<Ide.Nav> nav = Optional.empty();

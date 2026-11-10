@@ -114,20 +114,28 @@ public record Health(Instant now, Duration window, List<Item> items, Map<String,
         return new Count(a.current() + b.current(), a.previous() + b.previous());
     }
 
-    /// The latest turn of each session that ended with questions no `xr reply` answered, once [#UNANSWERED] has passed since its end: one occurrence each, at the end time plus the threshold. Computed on read, never recorded.
+    /// Every turn that ended with questions and waited longer than [#UNANSWERED] for its answer: until its `xr reply`, else the launch of the session's next turn, else now. One occurrence each, at the end time plus the threshold, so a late answer does not take it out of the history. Computed on read, never recorded.
     static List<Friction.Occurred> unanswered(History h, Instant now) {
         var out = new ArrayList<Friction.Occurred>();
         for (var r : h.reviews().values()) {
-            var t = r.latest();
-            if (!(t.origin() instanceof Turn.Origin.Unit) || t.end().isEmpty() || t.end().get().status() != TurnStatus.QUESTION) continue;
-            if (h.answer(r.id(), t.n()).isPresent()) continue;
-            var at = t.end().get().ts().plus(UNANSWERED);
-            if (at.isAfter(now)) continue;
-            out.add(Friction.Occurred.of(at, FrictionKind.UNANSWERED_QUESTION, Friction.Source.XR, Optional.of(r.harness().name()), Optional.of(r.model()),
-                    Optional.of(r.id()), Optional.of(t.n()), r.turns().getFirst().launch().flatMap(Event.Launch::orchestrator),
-                    "the questions of " + Friction.a(r.kind().key()) + " turn were left without xr reply"));
+            var turns = r.turns();
+            for (int k = 0; k < turns.size(); k++) {
+                var t = turns.get(k);
+                if (!(t.origin() instanceof Turn.Origin.Unit) || t.end().isEmpty() || t.end().get().status() != TurnStatus.QUESTION) continue;
+                var at = t.end().get().ts().plus(UNANSWERED);
+                var next = k + 1 < turns.size() ? Optional.of(turns.get(k + 1).started()) : Optional.<Instant>empty();
+                var answered = h.answer(r.id(), t.n()).map(Event.Answer::ts).or(() -> next).orElse(now);
+                if (!answered.isAfter(at) || at.isAfter(now)) continue;
+                out.add(unansweredAt(r, t, at));
+            }
         }
         return out;
+    }
+
+    private static Friction.Occurred unansweredAt(xr.session.Review r, Turn t, Instant at) {
+        return Friction.Occurred.of(at, FrictionKind.UNANSWERED_QUESTION, Friction.Source.XR, Optional.of(r.harness().name()), Optional.of(r.model()),
+                Optional.of(r.id()), Optional.of(t.n()), r.turns().getFirst().launch().flatMap(Event.Launch::orchestrator),
+                "the questions of " + Friction.a(r.kind().key()) + " turn were left without xr reply");
     }
 
     public List<String> alert() {

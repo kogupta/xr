@@ -87,10 +87,17 @@ public sealed interface Friction {
         s = s.replaceAll("(?<![\\w/.-])(?:~|\\.{0,2})/[^\\s:;,'\"`)]*", "<path>");
         s = s.replaceAll("\\b\\d{8}-\\d{6}(?:-\\d+)?\\b", "<id>");
         s = s.replaceAll("\\b(?=[0-9a-f]*\\d)[0-9a-f]{7,64}\\b", "<hex>");
-        s = s.replaceAll("'[^']*'|\"[^\"]*\"|`[^`]*`", "<q>");
+        // a quoted identifier (a field, a flag, a verb) names the problem and stays; any other quoted value varies and goes
+        s = Pattern.compile("'([^']*)'|\"([^\"]*)\"|`([^`]*)`").matcher(s).replaceAll(m -> {
+            var inner = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
+            return IDENTIFIER.matcher(inner).matches() ? java.util.regex.Matcher.quoteReplacement(m.group()) : "<q>";
+        });
         s = s.replaceAll("\\d+", "<n>");
         return s.replaceAll("\\s+", " ").strip();
     }
+
+    /// A word of letters, `_` and `-`, as schema fields, flags and verbs are named.
+    Pattern IDENTIFIER = Pattern.compile("-{0,2}[a-z][a-z_-]{0,39}");
 
     /// `<kind>-<8 hex>`: the sha-256 of the kind and the normalised detail, cut to 8 hex digits. Stable across xr versions as long as [#normalize] is.
     static String fingerprint(FrictionKind kind, String detail) {

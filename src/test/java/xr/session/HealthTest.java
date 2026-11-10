@@ -90,6 +90,16 @@ class HealthTest {
         assertEquals(List.of(asked.id()), item.sessions());
         assertEquals(Optional.of("fake"), item.example().harness());
         assertEquals("the questions of an impl turn were left without xr reply", item.example().detail());
+
+        // a late answer keeps the occurrence in the history; a prompt one never had any
+        var late = Instant.now().plus(Health.UNANSWERED).plusSeconds(5);
+        s.log.append(new xr.state.Event.Answer(asked.id(), TurnNo.FIRST, late, List.of(new xr.state.Event.AnswerItem(new xr.envelope.Envelope.QuestionId("Q1"), "a")), Optional.empty()));
+        assertEquals(1, Health.of(s.history(), log.read(), late.plusSeconds(60), WEEK).items().size());
+        var quick = s.start();
+        s.end(quick.id(), TurnNo.FIRST, TurnStatus.QUESTION);
+        s.log.append(new xr.state.Event.Answer(quick.id(), TurnNo.FIRST, Instant.now(), List.of(new xr.state.Event.AnswerItem(new xr.envelope.Envelope.QuestionId("Q1"), "a")), Optional.empty()));
+        var both = Health.of(s.history(), log.read(), late.plusSeconds(60), WEEK);
+        assertEquals(List.of(asked.id()), both.items().getFirst().sessions(), "the prompt answer adds nothing");
     }
 
     static Object toMap(Map<String, Object> m) {

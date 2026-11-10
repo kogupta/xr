@@ -28,12 +28,15 @@ public final class Frictions {
     public static void commandFailed(String[] args, FrictionKind kind, Optional<String> session, String message) {
         try {
             var verb = args.length == 0 ? "(none)" : args[0];
-            var guess = session.or(() -> args.length > 1 && SESSION_VERBS.contains(verb) && !args[1].startsWith("--") ? Optional.of(args[1].split(":")[0]) : Optional.empty());
+            var named = verb.equals("recover") ? flag(args, "resume").or(() -> flag(args, "finish"))
+                    : args.length > 1 && SESSION_VERBS.contains(verb) && !args[1].startsWith("--") ? Optional.of(args[1]) : Optional.<String>empty();
+            var target = session.or(() -> named);
             var log = FrictionLog.of(Reviews.LOG);
             var detail = verb + ": " + Friction.shortDetail(message);
-            var id = guess.flatMap(Frictions::known);
+            var h = Reviews.LOG.readQuietly();
+            var id = target.flatMap(t -> known(h, t.contains(":") ? t.substring(0, t.lastIndexOf(':')) : t));
             if (id.isPresent()) {
-                log.record(FrictionLog.about(Reviews.LOG.readQuietly(), id.get(), Optional.empty(), kind, detail));
+                log.record(FrictionLog.about(h, id.get(), turnOf(args, target.get(), verb), kind, detail));
                 return;
             }
             var model = flag(args, "model");
@@ -48,11 +51,32 @@ public final class Frictions {
     /// The session with this id, when the log has it.
     static Optional<ReviewId> known(String id) {
         try {
-            var rid = new ReviewId(id);
-            return Reviews.LOG.readQuietly().reviews().containsKey(rid) ? Optional.of(rid) : Optional.empty();
+            return known(Reviews.LOG.readQuietly(), id);
         } catch (Exception e) {
             return Optional.empty();
         }
+    }
+
+    /// The session `id` names in `h` (`last` included), when it has one.
+    static Optional<ReviewId> known(xr.state.History h, String id) {
+        try {
+            return Optional.of(h.find(Optional.of(id)).id());
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /// The turn a failed command named: `<id>:<turn>`, `--turn N`, or run-turn's second argument.
+    static Optional<xr.state.TurnNo> turnOf(String[] args, String target, String verb) {
+        try {
+            if (target.contains(":")) return Optional.of(Args.turnNumber(target.substring(target.lastIndexOf(':') + 1)));
+            var flagged = flag(args, "turn");
+            if (flagged.isPresent()) return Optional.of(Args.turnNumber(flagged.get()));
+            if (verb.equals("run-turn") && args.length > 2) return Optional.of(Args.turnNumber(args[2]));
+        } catch (RuntimeException e) {
+            // a malformed turn number is the usage error itself
+        }
+        return Optional.empty();
     }
 
     /// The value of `--name v` or `--name=v` as typed.

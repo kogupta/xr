@@ -34,7 +34,13 @@ class FrictionTest {
         assertNotEquals(Friction.fingerprint(FrictionKind.USAGE_ERROR, "x"), Friction.fingerprint(FrictionKind.REPLY_REFUSED, "x"));
         // a word made of hex letters stays a word; a digest does not
         assertEquals("a <hex> was defaced", Friction.normalize("A 3fa9c1d2e4 was defaced"));
-        assertEquals("<uuid> <path> <id> <q> <n>s", Friction.normalize("  11111111-2222-3333-4444-555555555555   ~/x/y  20261105-032116 'quoted' 12s "));
+        assertEquals("<uuid> <path> <id> <q> <n>s", Friction.normalize("  11111111-2222-3333-4444-555555555555   ~/x/y  20261105-032116 'quoted value' 12s "));
+        // a quoted identifier names the problem: distinct schema fields stay distinct, distinct values do not
+        assertNotEquals(Friction.fingerprint(FrictionKind.MALFORMED_ENVELOPE, "a review envelope is malformed: missing or non-string field 'id'"),
+                Friction.fingerprint(FrictionKind.MALFORMED_ENVELOPE, "a review envelope is malformed: missing or non-string field 'claim'"));
+        assertEquals(Friction.fingerprint(FrictionKind.USAGE_ERROR, "chore: unknown agy model 'gemini-3.8-x'"),
+                Friction.fingerprint(FrictionKind.USAGE_ERROR, "chore: unknown agy model 'gemini-4.0-y'"));
+        assertEquals("unknown flag '--foo'", Friction.normalize("unknown flag '--foo'"));
     }
 
     @Test

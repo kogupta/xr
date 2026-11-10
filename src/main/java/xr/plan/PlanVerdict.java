@@ -92,7 +92,7 @@ public sealed interface PlanVerdict {
 
     /// The whole text when it is one JSON object, else the last fenced json block of it.
     static PlanVerdict parse(String text) {
-        return fromJson(object(text));
+        return fromJson(answerObject(text));
     }
 
     /// A model's structured output: exactly the schema's properties.
@@ -150,7 +150,8 @@ public sealed interface PlanVerdict {
         return new MalformedVerdict(why);
     }
 
-    private static Json.Obj object(String text) {
+    /// The JSON object a final answer ends with: the whole text when it is one object, else its last fenced json block. [xr.envelope.Envelope] reads answers the same way.
+    static Json.Obj answerObject(String text) {
         try {
             if (Json.parse(text.strip()) instanceof Json.Obj whole) return whole;
         } catch (RuntimeException notOneValue) {

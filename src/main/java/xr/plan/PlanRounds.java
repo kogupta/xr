@@ -3,6 +3,7 @@ package xr.plan;
 import xr.chore.Chore;
 import xr.cli.ExitCode;
 import xr.cli.UserError;
+import xr.envelope.Envelope;
 import xr.json.Json;
 import xr.markdown.Markdown;
 import xr.session.Review;
@@ -81,7 +82,7 @@ public final class PlanRounds {
     /// After a code review turn: the findings as a verdict event, like a plan round's. A review keeps its harness exit code: a malformed or missing findings block only warns, since the review's text is still the answer.
     public static int reviewRound(Review review, TurnNo n, int exit, TurnResult events) throws IOException {
         if (exit != 0) return exit;
-        var recorded = recordVerdict(review, n, events, Optional.empty());
+        var recorded = recordVerdict(review, n, Envelope.read(events, Envelope.Expect.VERDICT), Optional.empty());
         recorded.filter(v -> !v.findings().isEmpty()).ifPresent(v -> {
             IO.println("findings: " + v.findings().stream().map(f -> f.id().value()).collect(java.util.stream.Collectors.joining(",")));
             IO.println("label them: xr label " + review.id() + " --source <harness:model> F1=accept:verified F2=reject:verified ...");
@@ -89,23 +90,34 @@ public final class PlanRounds {
         return exit;
     }
 
-    /// The verdict event of a turn: the structured output when the harness returned one, else the final text. A malformed answer is an event too.
-    static Event.Verdict verdictEvent(Review review, TurnNo n, TurnResult events, Optional<String> planSha, Instant now) {
-        Event.Outcome outcome;
-        try {
-            var verdict = PlanVerdict.parse(events.structured().map(Json::render).orElse(events.finalText()));
-            var checks = new LinkedHashMap<FindingId, EvidenceCheck.Result>();
-            for (var f : verdict.findings()) checks.put(f.id(), EvidenceCheck.check(f.evidence(), review.project()));
-            outcome = new Event.Outcome.Valid(verdict, checks);
-        } catch (MalformedVerdict e) {
-            outcome = new Event.Outcome.Malformed(e.getMessage());
-        }
-        return new Event.Verdict(review.id(), n, Optional.of(now), outcome, planSha);
+    /// The verdict event of a plan or review turn's answer (see [Envelope#read]): valid for a done envelope, with each finding's evidence checked; malformed for an answer that is not an envelope; none for status question, blocked or failed, which carry no verdict.
+    public static Optional<Event.Verdict> verdictEvent(Review review, TurnNo n, Envelope.Reading reading, Optional<String> planSha, Instant now) {
+        Event.Outcome outcome = switch (reading) {
+            case Envelope.Reading.Malformed(var error) -> new Event.Outcome.Malformed(error);
+            case Envelope.Reading.Valid(var envelope) -> {
+                if (envelope.verdict().isEmpty()) yield null;
+                var verdict = envelope.verdict().get();
+                var checks = new LinkedHashMap<FindingId, EvidenceCheck.Result>();
+                for (var f : verdict.findings()) checks.put(f.id(), EvidenceCheck.check(f.evidence(), review.project()));
+                yield new Event.Outcome.Valid(verdict, checks);
+            }
+        };
+        return Optional.ofNullable(outcome).map(o -> new Event.Verdict(review.id(), n, Optional.of(now), o, planSha));
     }
 
-    /// Appends the verdict event of a turn, a malformed one included, and prints it. Empty when malformed.
-    static Optional<PlanVerdict> recordVerdict(Review review, TurnNo n, TurnResult events, Optional<String> planSha) throws IOException {
-        var ev = verdictEvent(review, n, events, planSha, Instant.now());
+    /// The verdict event of a turn's log: the structured output when the harness returned one, else the final text.
+    static Optional<Event.Verdict> verdictEvent(Review review, TurnNo n, TurnResult events, Optional<String> planSha, Instant now) {
+        return verdictEvent(review, n, Envelope.read(events, Envelope.Expect.VERDICT), planSha, now);
+    }
+
+    /// Appends the verdict event of a turn, a malformed one included, and prints it. Empty when malformed or when the turn ended without a verdict (a question, blocked or failed envelope).
+    static Optional<PlanVerdict> recordVerdict(Review review, TurnNo n, Envelope.Reading reading, Optional<String> planSha) throws IOException {
+        var found = verdictEvent(review, n, reading, planSha, Instant.now());
+        if (found.isEmpty()) {
+            if (reading instanceof Envelope.Reading.Valid(var e)) IO.println("status: " + e.status().key() + "  " + e.summary());
+            return Optional.empty();
+        }
+        var ev = found.get();
         Reviews.append(ev);
         switch (ev.outcome()) {
             case Event.Outcome.Malformed(var error) -> IO.println("verdict: MALFORMED (" + error + ")");
@@ -123,8 +135,16 @@ public final class PlanRounds {
     /// After a plan turn: the verdict event (malformed ones included), the next step after a REVISE, and the exit code. 1 when the harness failed, 5 malformed.
     public static int planRound(Review review, PlanSpec plan, TurnNo n, int exit, TurnResult events, String planSha) throws IOException {
         if (exit != 0) return ExitCode.FAILED.code;
-        var recorded = recordVerdict(review, n, events, Optional.ofNullable(planSha));
-        if (recorded.isEmpty()) return ExitCode.MALFORMED.code;
+        var reading = Envelope.read(events, Envelope.Expect.VERDICT);
+        var recorded = recordVerdict(review, n, reading, Optional.ofNullable(planSha));
+        if (recorded.isEmpty()) {
+            return switch (reading) {
+                case Envelope.Reading.Malformed m -> ExitCode.MALFORMED.code;
+                case Envelope.Reading.Valid(Envelope.Question q) -> ExitCode.QUESTION.code;
+                case Envelope.Reading.Valid(Envelope.Blocked b) -> ExitCode.WORKER_BLOCKED.code;
+                case Envelope.Reading.Valid v -> ExitCode.FAILED.code;
+            };
+        }
         var verdict = recorded.get();
         if (!(verdict instanceof PlanVerdict.Revise)) return PlanVerdict.exitCode(verdict).code;
         var open = verdict.findings().stream().map(f -> f.id().value()).toList();

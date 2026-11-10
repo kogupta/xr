@@ -42,6 +42,7 @@ public final class Xr {
                     list();
                 }
                 case "verdict-check" -> System.exit(verdictCheck(Flags.parse(rest)));
+                case "envelope-check" -> System.exit(envelopeCheck(Flags.parse(rest, "kind")));
                 case "label" -> label(Flags.parse(rest, "source"));
                 case "calib" -> calib(Flags.parse(rest, "outcome"));
                 default -> {

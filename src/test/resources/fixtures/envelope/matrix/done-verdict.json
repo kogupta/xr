@@ -1,0 +1,1 @@
+{"status": "done", "summary": "s", "verdict": {"verdict": "REVISE", "summary": "one gap", "findings": [{"id": "F1", "severity": "major", "claim": "c", "evidence": "e", "required_change": "r"}]}, "questions": null, "blocked": null, "report": null}

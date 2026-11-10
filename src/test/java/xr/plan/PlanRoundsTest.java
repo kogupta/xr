@@ -105,7 +105,7 @@ class PlanRoundsTest {
                 + "\"evidence\":\"A.java:3 `void f() { x++; }`\",\"required_change\":\"r\"},{\"id\":\"F2\",\"severity\":\"minor\",\"claim\":\"c\","
                 + "\"evidence\":\"the plan\",\"required_change\":\"r\"}]}\n```";
         var now = Instant.parse("2026-11-10T00:00:00Z");
-        var ev = PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), answer, List.of()), Optional.empty(), now);
+        var ev = PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), answer, List.of()), Optional.empty(), now).orElseThrow();
         assertEquals(Optional.of(now), ev.ts());
         assertEquals(Optional.of(EvidenceCheck.Result.VERIFIED), ev.evidenceCheck(new FindingId("F1")));
         assertEquals(Optional.of(EvidenceCheck.Result.NO_REF), ev.evidenceCheck(new FindingId("F2")));
@@ -113,11 +113,32 @@ class PlanRoundsTest {
         // structured output wins over the text
         var structured = Json.parse("{\"verdict\":\"AGREE\",\"summary\":\"ok\",\"findings\":[]}");
         var agree = PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), "prose", List.of(), Optional.of(structured)),
-                Optional.empty(), now);
+                Optional.empty(), now).orElseThrow();
         assertEquals("AGREE", agree.label());
 
-        var bad = PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), "no block", List.of()), Optional.of("0".repeat(64)), now);
+        var bad = PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), "no block", List.of()), Optional.of("0".repeat(64)), now)
+                .orElseThrow();
         assertInstanceOf(Event.Outcome.Malformed.class, bad.outcome());
         assertEquals(List.of(), bad.findings());
+    }
+
+    /// Both output shapes read through the same consumer: the legacy bare verdict above, and the envelope here. A turn that asks, is blocked or failed records no verdict.
+    @Test
+    void verdictEventReadsTheEnvelope() {
+        var review = session("20261001-100000");
+        var now = Instant.parse("2026-11-10T00:00:00Z");
+        var done = "```json\n{\"status\":\"done\",\"summary\":\"s\",\"verdict\":{\"verdict\":\"AGREE\",\"summary\":\"ok\",\"findings\":[]},"
+                + "\"questions\":null,\"blocked\":null,\"report\":null}\n```";
+        assertEquals("AGREE", PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), done, List.of()), Optional.empty(), now)
+                .orElseThrow().label());
+        for (var other : List.of("{\"status\":\"question\",\"summary\":\"s\",\"questions\":[{\"id\":\"Q1\",\"question\":\"which?\"}]}",
+                "{\"status\":\"blocked\",\"summary\":\"s\",\"blocked\":{\"reason\":\"auth\",\"detail\":\"d\"}}",
+                "{\"status\":\"failed\",\"summary\":\"s\"}")) {
+            assertEquals(Optional.empty(), PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), other, List.of()), Optional.empty(), now),
+                    other);
+        }
+        var noVerdict = "{\"status\":\"done\",\"summary\":\"s\"}";
+        assertEquals("MALFORMED", PlanRounds.verdictEvent(review, new TurnNo(2), new TurnResult(Optional.empty(), noVerdict, List.of()), Optional.empty(), now)
+                .orElseThrow().label());
     }
 }

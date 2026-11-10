@@ -1,6 +1,8 @@
 package xr.cli;
 
 import xr.chore.Chore;
+import xr.envelope.Envelope;
+import xr.envelope.MalformedEnvelope;
 import xr.harness.AgyModels;
 import xr.harness.Claude;
 import xr.harness.Omp;
@@ -72,6 +74,7 @@ public final class Commands {
                            Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
                            finding: `F1: accepted|rejected|superseded - <reason>`
                   xr verdict-check <file>                    the verdict of a saved final answer (exit 0, 3, 4 or 5)
+                  xr envelope-check <file> --kind plan|review|impl|chore   a saved final answer against the envelope rules (exit 0 or 5)
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
@@ -359,6 +362,26 @@ public final class Commands {
         IO.println("evidence: findings whose cited path:line exists and quote matches / findings with a citation (checked when recorded).");
         IO.println("orch: the orchestrator's dispositions, not independent. indep: labels with basis verified or outcome from another model,");
         IO.println("  plus accepted findings whose cited lines a later commit changed (--outcome <git repo>). Label: xr label <id> --source <harness:model> F1=accept:verified.");
+    }
+
+    /// `xr envelope-check <file> --kind plan|review|impl|chore`: a saved final answer read with the envelope rules of that kind. Exit 0 valid, 5 malformed.
+    public static int envelopeCheck(Flags f) throws IOException {
+        if (f.positional().size() != 1) throw new UserError("envelope-check takes one file");
+        var kindKey = f.required("kind", "plan, review, impl or chore");
+        var expect = switch (Kind.Name.of(kindKey).orElseThrow(() -> new UserError("--kind takes plan, review, impl or chore; got: " + kindKey))) {
+            case PLAN, REVIEW -> Envelope.Expect.VERDICT;
+            case IMPL, CHORE -> Envelope.Expect.REPORT;
+        };
+        var path = Path.of(f.positional().getFirst());
+        if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
+        try {
+            var e = Envelope.parse(Files.readString(path), expect);
+            IO.println(e.status().key() + "  " + e.summary());
+            return ExitCode.OK.code;
+        } catch (MalformedEnvelope e) {
+            IO.println("MALFORMED  " + e.getMessage());
+            return ExitCode.MALFORMED.code;
+        }
     }
 
     /// `xr verdict-check <file>`: the verdict of a saved final answer, read the way `xr plan` reads one. Exit 0, 3, 4 or 5.

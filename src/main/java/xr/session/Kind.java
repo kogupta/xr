@@ -127,6 +127,16 @@ public sealed interface Kind {
         };
     }
 
+    /// What a done turn of this kind delivers in its envelope: plan and review turns a verdict, impl and chore turns a report.
+    default xr.envelope.Envelope.Expect expect() {
+        return switch (this) {
+            case Review r -> xr.envelope.Envelope.Expect.VERDICT;
+            case Plan p -> xr.envelope.Envelope.Expect.VERDICT;
+            case Impl i -> xr.envelope.Envelope.Expect.REPORT;
+            case Chore c -> xr.envelope.Envelope.Expect.REPORT;
+        };
+    }
+
     /// Whether the session may change files in the project.
     default boolean edits() {
         return this instanceof Impl || this instanceof Chore;

@@ -1,0 +1,1 @@
+{"status": "question", "summary": "s", "questions": [{"id": "Q1", "question": "Which table?", "options": ["a", "b"], "blocks": "step 2"}], "verdict": {"verdict": "REVISE", "summary": "one gap", "findings": [{"id": "F1", "severity": "major", "claim": "c", "evidence": "e", "required_change": "r"}]}}

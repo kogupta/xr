@@ -27,7 +27,11 @@ class RealLogTest {
 
         // as many events of each kind as the raw lines have
         var raw = new HashMap<String, Integer>();
-        lines.stream().filter(l -> !l.isBlank()).forEach(l -> raw.merge(((Json.Obj) Json.parse(l)).str("ev"), 1, Integer::sum));
+        lines.stream().filter(l -> !l.isBlank()).forEach(l -> {
+            var o = (Json.Obj) Json.parse(l);
+            if ("batch".equals(o.str("ev"))) ((Json.Arr) o.get("events")).items().forEach(e -> raw.merge(((Json.Obj) e).str("ev"), 1, Integer::sum));
+            else raw.merge(o.str("ev"), 1, Integer::sum);
+        });
         var typed = new HashMap<String, Integer>();
         history.events().forEach(e -> typed.merge(EventCodec.toJson(e).get("ev").toString(), 1, Integer::sum));
         assertEquals(raw, typed);
@@ -41,7 +45,7 @@ class RealLogTest {
 
         // verdict lines render back to the same text: `xr result --json` prints them unchanged
         for (var l : lines) {
-            if (l.contains("\"ev\":\"verdict\"")) assertEquals(Json.render(Json.parse(l)), EventCodec.render(EventCodec.parse(l)));
+            if (l.startsWith("{\"ev\":\"verdict\"")) assertEquals(Json.render(Json.parse(l)), EventCodec.render(EventCodec.parse(l)));
         }
     }
 }

@@ -34,7 +34,31 @@ public final class EventCodec {
     static final Set<String> VERDICT_EVENT_FIELDS = Set.of("ev", "id", "turn", "ts", "planSha256");
     static final Set<String> FINDING_EVENT_FIELDS = Set.of("evidenceCheck");
 
-    /// One line of the log.
+    /// The events of one line of the log, in order: one event, or the events of a `batch` line (one decision of several events, see [StateLog]). A batch with any event that does not parse contributes none.
+    public static List<Event> parseLine(String line) {
+        if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj o)) throw new IllegalArgumentException("not a JSON object");
+        if (!"batch".equals(o.str("ev"))) return List.of(parse(o));
+        if (!(o.get("events") instanceof Json.Arr(List<Json> items)) || items.isEmpty()) throw new IllegalArgumentException("a batch holds no events");
+        var out = new ArrayList<Event>();
+        for (var item : items) {
+            if (!(item instanceof Json.Obj e)) throw new IllegalArgumentException("a batch holds a non-object");
+            if ("batch".equals(e.str("ev"))) throw new IllegalArgumentException("a batch inside a batch");
+            out.add(parse(e));
+        }
+        return List.copyOf(out);
+    }
+
+    /// The line of one decision: the event itself, or a batch of several.
+    public static String renderLine(List<Event> events) {
+        if (events.isEmpty()) throw new IllegalArgumentException("a decision with no events");
+        if (events.size() == 1) return render(events.getFirst());
+        var m = new LinkedHashMap<String, Object>();
+        m.put("ev", "batch");
+        m.put("events", events.stream().map(EventCodec::toJson).toList());
+        return Json.write(m);
+    }
+
+    /// One event line of the log.
     public static Event parse(String line) {
         if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj o)) throw new IllegalArgumentException("not a JSON object");
         return parse(o);

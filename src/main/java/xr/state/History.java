@@ -41,7 +41,7 @@ public final class History {
         for (int i = 0; i < lines.size(); i++) {
             if (lines.get(i).isBlank()) continue;
             try {
-                numbered.add(new Numbered(i + 1, EventCodec.parse(lines.get(i))));
+                for (var e : EventCodec.parseLine(lines.get(i))) numbered.add(new Numbered(i + 1, e));
             } catch (RuntimeException e) {
                 skipped.add(new Skipped(i + 1, String.valueOf(e.getMessage())));
             }

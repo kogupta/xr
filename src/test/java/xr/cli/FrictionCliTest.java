@@ -49,7 +49,7 @@ class FrictionCliTest {
                 "--project", project.toString(), "-");
         assertEquals(5, r.exit(), r.err());
         var id = xr.state().resolve("runs").toFile().list()[0];
-        assertEquals(2, xr.run("wait", id + ":2").exit());
+        assertEquals(2, xr.run("wait", "--for", "bogus", "--json", id + ":2").exit());
         assertEquals(2, xr.run("recover", "--resume", "last").exit());
         var all = log(xr).read().occurrences();
         assertEquals(List.of(FrictionKind.MALFORMED_ENVELOPE, FrictionKind.USAGE_ERROR, FrictionKind.USAGE_ERROR), all.stream().map(o -> o.kind()).toList(), all.toString());

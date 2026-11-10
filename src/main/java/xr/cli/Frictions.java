@@ -29,7 +29,7 @@ public final class Frictions {
         try {
             var verb = args.length == 0 ? "(none)" : args[0];
             var named = verb.equals("recover") ? flag(args, "resume").or(() -> flag(args, "finish"))
-                    : args.length > 1 && SESSION_VERBS.contains(verb) && !args[1].startsWith("--") ? Optional.of(args[1]) : Optional.<String>empty();
+                    : SESSION_VERBS.contains(verb) ? firstPositional(args) : Optional.<String>empty();
             var target = session.or(() -> named);
             var log = FrictionLog.of(Reviews.LOG);
             var detail = verb + ": " + Friction.shortDetail(message);
@@ -75,6 +75,16 @@ public final class Frictions {
             if (verb.equals("run-turn") && args.length > 2) return Optional.of(Args.turnNumber(args[2]));
         } catch (RuntimeException e) {
             // a malformed turn number is the usage error itself
+        }
+        return Optional.empty();
+    }
+
+    /// The first argument after the verb that is neither a flag nor a flag's value, read as [Flags] reads them: `--x=v`, a switch, or `--x v`.
+    static Optional<String> firstPositional(String[] args) {
+        for (int i = 1; i < args.length; i++) {
+            var a = args[i];
+            if (!a.startsWith("--") || a.length() == 2) return Optional.of(a);
+            if (!a.contains("=") && !Flags.SWITCHES.contains(a.substring(2))) i++;
         }
         return Optional.empty();
     }

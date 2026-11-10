@@ -83,9 +83,13 @@ public final class Commands {
                   xr profiles [--json]                       the named model+thinking bundles of ~/.config/xr/profiles.json, with xr calib's
                                              figures for each profile's model; --profile <name> on start, impl, plan, chore and ask
                                              stands for its --model and --thinking (a typed --model or --thinking with it is an error)
+                  xr committee --profiles <a>,<b> --project <abs dir> [--plan <abs file>] [--title <t>] <brief.md | ->
+                                             the same review on two profiles, then one cross-rebuttal round each; prints both final
+                                             verdicts; exit 0 when both AGREE, else the first non-zero code (3 REVISE, 4 BLOCKED, ...)
                   xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir>
                            [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->
                                              a Claude Code subagent's final report as a session of one ended turn (exit as wait)
+                  xr template handoff|advisor|subagent [--kind review|plan|impl] [--title <t>]   a brief template to fill in
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
                            needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr

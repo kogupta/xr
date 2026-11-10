@@ -51,11 +51,16 @@ public final class Runner {
     static void writeRunConfig(Path runDir, Path project, Kind kind, boolean ide) throws IOException {
         // omp's default MCP startup window (250ms) is shorter than the facade's cold start.
         Files.writeString(runDir.resolve("overlay.yml"), "mcp:\n  startupTimeoutMs: 15000\n");
-        var template = resource(kind.nudge());
+        Files.writeString(runDir.resolve("nudge.md"), nudge(kind.nudge(), kind.expect(), ide, project.toString()));
+    }
+
+    /// A nudge template with its IDE part (or none), its envelope instructions and the project filled in. `xr template subagent` uses it too.
+    public static String nudge(String templateName, xr.envelope.Envelope.Expect expect, boolean ide, String project) throws IOException {
+        var template = resource(templateName);
         // A template marks where the IDE part goes with {{IDE}}; without IDE tools the marker is dropped.
         var ideText = ide ? resource("nudge-ide.md").stripTrailing() : "";
-        var nudge = template.replace("{{IDE}}", ideText).replace("{{ENVELOPE}}", envelopeNudge(kind.expect())).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
-        Files.writeString(runDir.resolve("nudge.md"), nudge.replace("{{PROJECT}}", project.toString()));
+        var nudge = template.replace("{{IDE}}", ideText).replace("{{ENVELOPE}}", envelopeNudge(expect)).replaceAll("\n{3,}", "\n\n").stripTrailing() + "\n";
+        return nudge.replace("{{PROJECT}}", project);
     }
 
     /// The envelope instructions every nudge ends with (nudge-envelope.md), with the done payload of this kind of turn.

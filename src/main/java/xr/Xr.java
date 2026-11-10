@@ -1,9 +1,11 @@
 package xr;
 
+import xr.cli.Committee;
 import xr.cli.ExitCode;
 import xr.cli.Flags;
 import xr.cli.Profiles;
 import xr.cli.Record;
+import xr.cli.Templates;
 import xr.cli.Turns;
 import xr.cli.UserError;
 import xr.harness.AgyModels;
@@ -33,6 +35,8 @@ public final class Xr {
                 case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.IMPL));
                 case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan"), Kind.Name.PLAN));
                 case "chore" -> System.exit(chore(Flags.parse(rest, "model", "profile", "project", "title", "max-time", "detach", "json", "idem")));
+                case "committee" -> System.exit(Committee.run(Flags.parse(rest, "profiles", "project", "plan", "title", "add-dir", "max-time", "ide")));
+                case "template" -> Templates.print(Flags.parse(rest, "kind", "title"));
                 case "profiles" -> Profiles.list(Flags.parse(rest, "json"));
                 case "agy-models" -> {
                     if (Flags.parse(rest, "refresh").get("refresh").isPresent()) ModelCache.expire("agy");

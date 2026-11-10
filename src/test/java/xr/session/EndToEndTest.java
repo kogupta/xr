@@ -155,6 +155,60 @@ class EndToEndTest {
         return "exit " + r.exit() + "\nstdout:\n" + r.out() + "\nstderr:\n" + r.err();
     }
 
+    static String verdict(String decision, String findings) {
+        return "{\"status\":\"done\",\"summary\":\"reviewed\",\"verdict\":{\"verdict\":\"" + decision + "\",\"summary\":\"" + decision.toLowerCase() + "\",\"findings\":[" + findings + "]}}";
+    }
+
+    static final String FINDING = "{\"id\":\"F1\",\"severity\":\"major\",\"claim\":\"the cache never expires\",\"evidence\":\"A.java:1 `class A`\",\"required_change\":\"expire it\"}";
+
+    /// Two fake profiles in one harness with two slots: both review, each gets the other's verdict, both end AGREE.
+    Run committee(String secondRound) throws Exception {
+        Files.writeString(project.resolve("A.java"), "class A {}\n");
+        var a = Files.writeString(home.resolve("a.json"), "{\"turns\":[" + turn("sa", "\"final\":" + verdict("REVISE", FINDING)) + ","
+                + turn("sa", "\"final\":" + verdict("AGREE", "")) + "]}");
+        var b = Files.writeString(home.resolve("b.json"), "{\"turns\":[" + turn("sb", "\"final\":" + verdict("AGREE", "")) + ","
+                + turn("sb", "\"final\":" + secondRound) + "]}");
+        var config = Files.createDirectories(home.resolve("config/xr"));
+        Files.writeString(config.resolve("slots.properties"), "fake=2\n");
+        Files.writeString(config.resolve("profiles.json"), "{\"profiles\": [{\"name\": \"pa\", \"model\": \"fake:" + a + "\", \"thinking\": \"low\", \"kinds\": [\"review\"]},"
+                + " {\"name\": \"pb\", \"model\": \"fake:" + b + "\", \"thinking\": \"low\", \"kinds\": [\"review\"]}]}");
+        return xr("committee", "--profiles", "pa,pb", "--project", project.toString(), "--ide", "off", brief.toString());
+    }
+
+    @Test
+    void aCommitteeRebutsOnceAndAgrees() throws Exception {
+        var r = committee(verdict("AGREE", ""));
+        assertEquals(0, r.exit(), msg(r));
+        assertTrue(r.out().contains("== pa (fake:") && r.out().contains("== pb (fake:"), msg(r));
+        var h = history();
+        assertEquals(2, h.reviews().size());
+        for (var review : h.reviews().values()) {
+            assertEquals(2, review.turns().size());
+            assertTrue(review.title().contains("[committee p"), review.title());
+        }
+        // pb got pa's finding, pa got pb's empty AGREE
+        var pb = h.reviews().values().stream().filter(x -> x.title().endsWith("[committee pb]")).findFirst().orElseThrow();
+        var message = Files.readString(pb.runDir().resolve("turn-2-message.md"));
+        assertTrue(message.contains("profile pa") && message.contains("the cache never expires"), message);
+    }
+
+    @Test
+    void aCommitteeWithAFinalReviseExits3() throws Exception {
+        var r = committee(verdict("REVISE", FINDING));
+        assertEquals(3, r.exit(), msg(r));
+    }
+
+    @Test
+    void aCommitteeInOneSlotIsRefusedBeforeAnyLaunch() throws Exception {
+        committee(verdict("AGREE", ""));
+        Files.writeString(home.resolve("config/xr/slots.properties"), "fake=1\n");
+        var before = history().reviews().size();
+        var r = xr("committee", "--profiles", "pa,pb", "--project", project.toString(), "--ide", "off", brief.toString());
+        assertEquals(2, r.exit(), msg(r));
+        assertTrue(r.err().contains("has 1 slot(s)"), msg(r));
+        assertEquals(before, history().reviews().size());
+    }
+
     @Test
     void questionReplyDone() throws Exception {
         var s = script(turn("s1", "\"final\":" + QUESTION), turn("s1", "\"final\":" + DONE));

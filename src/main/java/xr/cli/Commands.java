@@ -256,6 +256,13 @@ public final class Commands {
 
     /// `xr ask [<id>] <message | @file>`: the next turn of a session whose latest turn is terminal. A turn that asked questions is answered with `xr reply`, not `ask`.
     public static int ask(Flags f) throws IOException, InterruptedException {
+        return ask(f, Optional.empty());
+    }
+
+    /// A committee's cross-rebuttal turn, asked after turn `after` of the session: refused when the session has moved past that turn, and its message carries no dispositions, so the reviewer's open findings stay undisposed until its final verdict restates or drops them.
+    record Rebuttal(TurnNo after) {}
+
+    static int ask(Flags f, Optional<Rebuttal> rebuttal) throws IOException, InterruptedException {
         var opts = Turns.Options.parse(f);
         // the replay comes before parsing, which checks --add-dir directories that may be gone since the first launch
         var pos = f.positional();
@@ -280,6 +287,10 @@ public final class Commands {
         var navMode = nav;
         return Turns.launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
             var review = h.find(id);
+            var at = review.latest().n();
+            rebuttal.filter(rb -> !rb.after().equals(at)).ifPresent(rb -> {
+                throw new UserError(id + " is at turn " + at + ", not the committee's turn " + rb.after() + "; another ask moved it on");
+            });
             Turns.refuseOpenQuestions(h, review);
             if (review.session().isEmpty()) {
                 throw new UserError("review " + id + " has no session id yet (its first turn failed before the harness reported one); see xr recover --resume " + id);
@@ -296,7 +307,7 @@ public final class Commands {
                 case SessionArgs.Ask.Turn.Chore c -> new Launcher.Prepared(new TurnSpec.Chore(review, n, Turns.framed(Turns.MessageKind.FOLLOW_UP, id, latest, message), maxTime),
                         List.of(), List.of());
                 case SessionArgs.Ask.Turn.Agent(var kind, var askedThinking) -> {
-                    var dispositions = switch (kind) {
+                    var dispositions = rebuttal.isPresent() ? List.<Disposition>of() : switch (kind) {
                         case Kind.Review r -> reviewDispositions(h, review, message);
                         case Kind.Plan p -> planDispositions(h, review, p.spec(), message);
                         case Kind.Impl i -> List.<Disposition>of();

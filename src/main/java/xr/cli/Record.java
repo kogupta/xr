@@ -32,6 +32,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /// `xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir> [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->`: a Claude Code subagent's final report as a session of one ended turn.
 ///
 /// The report is read with the envelope rules of its kind, as a supervisor reads a turn's final answer ([PostProcess]): the session gets a `launch` (unit `cc-subagent`, never started), the verdict of a plan or review, and the `end` with the envelope's status, in one decision. So `xr list`, `result`, `status`, `calib` and `label` cover subagents like any other reviewer. xr never runs a turn of such a session.
+///
+/// A report with the `--agent` of an earlier recorded session of the same kind (the subagent continued through SendMessage) is that session's next turn, so its latest turn, and with it `xr list --attention`, is the subagent's latest report.
 public final class Record {
     private Record() {}
 
@@ -56,19 +58,24 @@ public final class Record {
         var agent = f.get("agent").map(String::strip).filter(s -> !s.isEmpty());
         var planSha = plan.isPresent() ? Optional.of(Chore.sha256(Files.readAllBytes(plan.get().path()))) : Optional.<String>empty();
         var id = Reviews.LOG.transaction(tx -> {
-            var runDir = Runner.newRunDir(Reviews.STATE);
-            var reportFile = Files.writeString(runDir.resolve("turn-1-report.md"), report);
-            if (agent.isPresent()) Files.writeString(runDir.resolve("agent-id"), agent.get() + "\n");
-            var spec = runDir.resolve("turn-1-spec.json");
+            var earlier = agent.isPresent() ? continued(tx.history(), agent.get(), name) : Optional.<Review>empty();
+            var review = earlier.map(r -> r.withKind(kind)).orElse(null);
+            var runDir = review == null ? Runner.newRunDir(Reviews.STATE) : review.runDir();
+            var n = review == null ? TurnNo.FIRST : review.latest().n().next();
+            var reportFile = Files.writeString(runDir.resolve("turn-" + n + "-report.md"), report);
+            if (agent.isPresent() && review == null) Files.writeString(runDir.resolve("agent-id"), agent.get() + "\n");
+            var spec = runDir.resolve("turn-" + n + "-spec.json");
             var specBytes = (Json.write(Map.of("recorded", UNIT, "report", reportFile.toString())) + "\n").getBytes(UTF_8);
             Files.write(spec, specBytes);
-            var review = new Review(ReviewId.of(runDir.getFileName().toString()), kind, model, project, List.of(), title, runDir, Optional.empty(), new ArrayList<>());
-            var finish = PostProcess.finish(review, TurnNo.FIRST, planSha, 0, false);
+            if (review == null) {
+                review = new Review(ReviewId.of(runDir.getFileName().toString()), kind, model, project, List.of(), title, runDir, Optional.empty(), new ArrayList<>());
+            }
+            var finish = PostProcess.finish(review, n, planSha, 0, false);
             var events = new ArrayList<Event>();
-            events.add(new Event.Launch(review.id(), TurnNo.FIRST, Instant.now(), UNIT, spec, Chore.sha256(specBytes), Optional.empty(), Optional.empty(),
-                    new Event.TurnSettings.Agent(thinking, Ide.OFF), List.of(), Optional.of(new Event.Opening(kind, model, project, title, runDir)),
-                    Launcher.orchestrator()));
-            events.addAll(finish.events(review, TurnNo.FIRST, false));
+            events.add(new Event.Launch(review.id(), n, Instant.now(), UNIT, spec, Chore.sha256(specBytes), Optional.empty(), Optional.empty(),
+                    new Event.TurnSettings.Agent(thinking, Ide.OFF), List.of(),
+                    n.isFirst() ? Optional.of(new Event.Opening(kind, model, project, title, runDir)) : Optional.empty(), Launcher.orchestrator()));
+            events.addAll(finish.events(review, n, false));
             tx.append(events);
             return review.id();
         });
@@ -77,5 +84,16 @@ public final class Record {
         var turn = review.latest();
         IO.println(Outcomes.describe(h, review, turn, false, Waiter.STALL));
         return Outcomes.exitCode(h, review, turn, false);
+    }
+
+    /// The latest recorded session of the same kind whose subagent had this agent id: a report the subagent gave after a SendMessage continuation is that session's next turn, so it supersedes the earlier turn's attention.
+    static Optional<Review> continued(xr.state.History h, String agent, Kind.Name name) throws IOException {
+        Review found = null;
+        for (var r : h.reviews().values()) {
+            if (r.harness().id() != HarnessName.CC_SUBAGENT || r.kind().name() != name) continue;
+            var file = r.runDir().resolve("agent-id");
+            if (Files.exists(file) && Files.readString(file).strip().equals(agent)) found = r;
+        }
+        return Optional.ofNullable(found);
     }
 }

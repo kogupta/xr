@@ -123,6 +123,17 @@ class CalibrationTest {
     }
 
     @Test
+    void aSessionLaunchedAsAUnitTakesItsEffortFromTheLaunchEvent() {
+        var launch = """
+                {"ev":"launch","id":"r1","turn":1,"ts":"2026-10-01T10:00:00Z","unit":"xr-r1-1","spec":"/r/turn-1-spec.json",\
+                "specSha256":"0000000000000000000000000000000000000000000000000000000000000000","addDirs":[],"thinking":"high","ide":"off",\
+                "model":"gpt-6.1-sol","project":"/p","title":"t","runDir":"/r","kind":"review","harness":"codex"}""";
+        var row = Calibration.rows(history(launch, verdict(1, "F1/verified")), Set.of()).get(CODEX);
+        assertNotNull(row, "the reviewer row carries the launch's effort, not -");
+        assertEquals(1, row.findings);
+    }
+
+    @Test
     void labelArguments() {
         var known = Set.of(new FindingId("F1"), new FindingId("F2"));
         assertEquals(List.of(new Event.LabelItem(new FindingId("F1"), Event.Judgement.ACCEPT, Event.Basis.VERIFIED),

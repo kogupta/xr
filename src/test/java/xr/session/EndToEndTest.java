@@ -163,16 +163,63 @@ class EndToEndTest {
 
     /// Two fake profiles in one harness with two slots: both review, each gets the other's verdict, both end AGREE.
     Run committee(String secondRound) throws Exception {
+        return xr(committeeArgs("review", secondRound, "", "").toArray(String[]::new));
+    }
+
+    /// The `xr committee` argv of two fake profiles of `kind` (with `--plan` for a plan); pa reports F1 first, pb agrees first and `bFirst` is extra fields of pb's first turn, `aExtra` an extra turn of pa's script.
+    List<String> committeeArgs(String kind, String secondRound, String bFirst, String aExtra) throws IOException {
         Files.writeString(project.resolve("A.java"), "class A {}\n");
         var a = Files.writeString(home.resolve("a.json"), "{\"turns\":[" + turn("sa", "\"final\":" + verdict("REVISE", FINDING)) + ","
-                + turn("sa", "\"final\":" + verdict("AGREE", "")) + "]}");
-        var b = Files.writeString(home.resolve("b.json"), "{\"turns\":[" + turn("sb", "\"final\":" + verdict("AGREE", "")) + ","
+                + turn("sa", "\"final\":" + verdict("AGREE", "")) + (aExtra.isEmpty() ? "" : "," + aExtra) + "]}");
+        var b = Files.writeString(home.resolve("b.json"), "{\"turns\":[" + turn("sb", bFirst + "\"final\":" + verdict("AGREE", "")) + ","
                 + turn("sb", "\"final\":" + secondRound) + "]}");
         var config = Files.createDirectories(home.resolve("config/xr"));
         Files.writeString(config.resolve("slots.properties"), "fake=2\n");
-        Files.writeString(config.resolve("profiles.json"), "{\"profiles\": [{\"name\": \"pa\", \"model\": \"fake:" + a + "\", \"thinking\": \"low\", \"kinds\": [\"review\"]},"
-                + " {\"name\": \"pb\", \"model\": \"fake:" + b + "\", \"thinking\": \"low\", \"kinds\": [\"review\"]}]}");
-        return xr("committee", "--profiles", "pa,pb", "--project", project.toString(), "--ide", "off", brief.toString());
+        Files.writeString(config.resolve("profiles.json"), "{\"profiles\": [{\"name\": \"pa\", \"model\": \"fake:" + a + "\", \"thinking\": \"low\", \"kinds\": [\"" + kind + "\"]},"
+                + " {\"name\": \"pb\", \"model\": \"fake:" + b + "\", \"thinking\": \"low\", \"kinds\": [\"" + kind + "\"]}]}");
+        var args = new ArrayList<>(List.of("committee", "--profiles", "pa,pb", "--project", project.toString(), "--ide", "off"));
+        if (kind.equals("plan")) args.addAll(List.of("--plan", Files.writeString(home.resolve("PLAN.md"), "1. do it\n").toString()));
+        args.add(brief.toString());
+        return args;
+    }
+
+    @Test
+    void aPlanCommitteeRebutsWithoutDispositionsAndKeepsFindingsUndisposed() throws Exception {
+        var r = xr(committeeArgs("plan", verdict("AGREE", ""), "", "").toArray(String[]::new));
+        assertEquals(0, r.exit(), msg(r));
+        var h = history();
+        assertEquals(2, h.reviews().size());
+        for (var review : h.reviews().values()) assertEquals(2, review.turns().size());
+        assertEquals(0, h.events().stream().filter(x -> x instanceof Event.Dispositions).count(), "a rebuttal disposes of nothing");
+    }
+
+    @Test
+    void aCommitteeWaitsForItsOwnTurnAndStopsWhenAnotherAskMovedASessionOn() throws Exception {
+        var args = committeeArgs("review", verdict("AGREE", ""), "\"delay\":6000,", turn("sa", "\"final\":" + verdict("AGREE", "")));
+        var running = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return xr(args.toArray(String[]::new));
+            } catch (Exception x) {
+                throw new RuntimeException(x);
+            }
+        });
+        // pa ends its first turn while pb still runs; another ask starts pa's turn 2 before the committee reads both
+        var deadline = Instant.now().plusSeconds(60);
+        ReviewId pa = null;
+        while (pa == null && Instant.now().isBefore(deadline)) {
+            Thread.sleep(100);
+            if (!Files.exists(log().file())) continue;
+            pa = history().reviews().values().stream().filter(x -> x.title().endsWith("[committee pa]") && x.latest().phase().terminal()).map(Review::id)
+                    .findFirst().orElse(null);
+        }
+        assertNotNull(pa, "pa's first turn ended");
+        var ask = xr("ask", pa.value(), "an unrelated follow-up");
+        assertEquals(0, ask.exit(), msg(ask));
+        var r = running.get(120, TimeUnit.SECONDS);
+        assertEquals(2, r.exit(), msg(r));
+        assertTrue(r.err().contains("another ask moved it on"), msg(r));
+        assertEquals(1, history().reviews().values().stream().filter(x -> x.title().endsWith("[committee pb]")).findFirst().orElseThrow().turns().size(),
+                "no rebuttal launched");
     }
 
     @Test

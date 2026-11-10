@@ -99,6 +99,24 @@ class RecordTest {
     }
 
     @Test
+    void aContinuedSubagentsReportIsTheNextTurnOfItsSession() throws Exception {
+        assertEquals(5, record("review", "no envelope here").exit());
+        assertEquals(1, list("--attention").size());
+        var r = record("review", REVIEW);
+        assertEquals(0, r.exit(), r.out() + r.err());
+        var sessions = list();
+        assertEquals(1, sessions.size(), "the continuation is not a second session");
+        assertEquals(2, (int) sessions.getFirst().num("turn"));
+        assertEquals("done", sessions.getFirst().str("state"));
+        assertEquals(0, list("--attention").size(), "the later report supersedes the malformed one");
+        var other = xr.run(Map.of(), REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5", "--thinking", "high", "--kind", "review",
+                "--project", project.toString(), "--agent", "b456", "-");
+        assertEquals(0, other.exit(), other.out() + other.err());
+        assertEquals(2, list().size(), "another agent id is another session");
+        assertTrue(StateLog.in(xr.state()).readQuietly().skipped().isEmpty());
+    }
+
+    @Test
     void recordRefusesWhatItCannotRecord() throws Exception {
         assertEquals(2, xr.run(Map.of(), REVIEW, "record", "--harness", "codex", "--model", "m", "--thinking", "high", "--kind", "review", "--project", project.toString(), "-").exit());
         assertEquals(2, xr.run(Map.of(), REVIEW, "record", "--harness", "cc-subagent", "--model", "m", "--thinking", "high", "--kind", "chore", "--project", project.toString(), "-").exit());

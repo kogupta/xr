@@ -13,6 +13,7 @@ import xr.session.Waiter;
 import xr.state.Event;
 import xr.state.History;
 import xr.state.ReviewId;
+import xr.state.TurnNo;
 import xr.state.TurnStatus;
 
 import java.io.IOException;
@@ -53,6 +54,7 @@ public final class Committee {
                 Args.readArg("-", true)).toString() : f.positional().getFirst();
         var key = "committee-" + UUID.randomUUID();
         var ids = new ArrayList<ReviewId>();
+        var turns = new ArrayList<TurnNo>();
         for (int i = 0; i < 2; i++) {
             var named = new LinkedHashMap<String, String>();
             named.put("profile", profiles.get(i).name());
@@ -66,34 +68,51 @@ public final class Committee {
                 if (!ids.isEmpty()) System.err.println("xr: " + ids.getFirst() + " (" + profiles.getFirst().name() + ") is running; xr cancel " + ids.getFirst() + " to stop it");
                 throw e;
             }
-            ids.add(Reviews.LOG.readQuietly().launchWithKey(key + "-" + i).map(Event.Launch::id).orElseThrow());
+            var launch = Reviews.LOG.readQuietly().launchWithKey(key + "-" + i).orElseThrow();
+            ids.add(launch.id());
+            turns.add(launch.turn());
         }
-        var first = await(ids);
+        var first = await(ids, turns);
         var firstExit = verdictExit(first, profiles);
         // two AGREE verdicts have no findings to rebut; a turn that did not end done has no verdict to send
         if (firstExit.isEmpty() || !allDone(first)) {
             print(first, profiles);
             return firstExit.orElse(ExitCode.OK.code);
         }
+        // neither rebuttal launches when another ask has moved either session on; each ask checks its own session again under the lock
+        var now = Reviews.LOG.readQuietly();
+        for (int i = 0; i < 2; i++) {
+            var at = now.find(ids.get(i)).latest().n();
+            if (!at.equals(turns.get(i))) {
+                throw new UserError(ids.get(i) + " is at turn " + at + ", not the committee's turn " + turns.get(i) + "; another ask moved it on, so the committee stops before its rebuttal");
+            }
+        }
+        var rebuttals = new ArrayList<TurnNo>();
         for (int i = 0; i < 2; i++) {
             var other = first.get(1 - i);
             var message = rebuttal(profiles.get(1 - i), other.history(), other.review(), other.turn());
             var named = new LinkedHashMap<String, String>();
             named.put("detach", "true");
             named.put("idem", key + "-r" + i);
-            Commands.ask(new Flags(named, List.of(ids.get(i).value(), message)));
+            try {
+                Commands.ask(new Flags(named, List.of(ids.get(i).value(), message)), Optional.of(new Commands.Rebuttal(turns.get(i))));
+            } catch (UserError e) {
+                if (!rebuttals.isEmpty()) System.err.println("xr: the rebuttal of " + ids.getFirst() + " (" + profiles.getFirst().name() + ") is running; xr cancel " + ids.getFirst() + " to stop it");
+                throw e;
+            }
+            rebuttals.add(Reviews.LOG.readQuietly().launchWithKey(key + "-r" + i).map(Event.Launch::turn).orElseThrow());
         }
-        var last = await(ids);
+        var last = await(ids, rebuttals);
         print(last, profiles);
         return verdictExit(last, profiles).orElse(ExitCode.OK.code);
     }
 
     record Settled(History history, Review review, Turn turn) {}
 
-    /// Waits for the latest turn of both sessions to end.
-    static List<Settled> await(List<ReviewId> ids) throws IOException, InterruptedException {
-        var h = Reviews.LOG.readQuietly();
-        var targets = ids.stream().map(id -> new Waiter.Target(id, h.find(id).latest().n())).toList();
+    /// Waits for the committee's own turn of each session (the turn its launch reserved, never a later one another ask started) to end.
+    static List<Settled> await(List<ReviewId> ids, List<TurnNo> turns) throws IOException, InterruptedException {
+        var targets = new ArrayList<Waiter.Target>();
+        for (int i = 0; i < ids.size(); i++) targets.add(new Waiter.Target(ids.get(i), turns.get(i)));
         var outcome = new Waiter(Reviews.LOG, Turns.units(), System.err).await(targets, Waiter.For.END, true, Optional.empty(), Waiter.STALL);
         return outcome.views().stream().map(v -> new Settled(outcome.history(), v.review(), v.turn())).toList();
     }

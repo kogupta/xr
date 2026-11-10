@@ -57,6 +57,7 @@ public final class Calibration {
         for (var ev : history.events()) {
             switch (ev) {
                 case Event.Start s -> s.settings().effort().ifPresent(t -> effortAt.put(s.id() + "#" + s.turn(), t.key()));
+                case Event.Launch l -> l.settings().effort().ifPresent(t -> effortAt.put(l.id() + "#" + l.turn(), t.key()));
                 case Event.Verdict v -> {
                     var opening = history.opening(v.id());
                     if (opening.isEmpty()) continue;

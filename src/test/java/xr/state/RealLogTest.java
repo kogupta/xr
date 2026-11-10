@@ -36,8 +36,8 @@ class RealLogTest {
         history.events().forEach(e -> typed.merge(EventCodec.toJson(e).get("ev").toString(), 1, Integer::sum));
         assertEquals(raw, typed);
 
-        // each turn-1 start opens one session
-        var opened = history.events().stream().filter(e -> e instanceof Event.Start s && s.turn().isFirst()).count();
+        // each turn-1 start (a legacy session) or turn-1 launch (a unit or a recorded subagent) opens one session
+        var opened = history.events().stream().filter(e -> e instanceof Event.Start s && s.turn().isFirst() || e instanceof Event.Launch l && l.turn().isFirst()).count();
         assertEquals(opened, history.reviews().size());
 
         // rendering is a fixed point after one normalising pass (old addDirs strings become arrays, dropped fields go)

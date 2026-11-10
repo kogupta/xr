@@ -23,6 +23,7 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 - `xr template handoff|advisor|subagent [--kind review|plan|impl] [--plan <abs file>]`: print a brief template.
 - `xr label <id> --source <harness:model> F1=accept:verified` and `xr calib [--outcome <git repo>]`: label review findings and compare reviewers (below).
 - `xr verdict-check <file>` and `xr envelope-check <file | -> --kind plan|review|impl|chore`: check a saved final answer, or one on stdin.
+- `xr health [--days 7] [--json]`, `xr friction add --kind <k> --detail <text> [--session <id>]` and `xr friction resolve <fingerprint> --commit <sha> [--note <text>]`: what went wrong in and around xr, and the fixes (below).
 
 The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). `ask`, `reply` and `recover --resume` also take `--reset-breaker`. Run `xr` without arguments for the full command syntax.
 
@@ -117,6 +118,26 @@ The retry breaker refuses `ask`, `reply` and `recover --resume` on a session who
 
 Herdr can manage multiple interactive agents in terminal panes, but it does not replace xr's plan-verdict/disposition protocol, chore acceptance checks or harness-specific IDE configuration.
 
+## Friction and health
+
+xr records what goes wrong as friction, so it can be fixed from data. Each occurrence has a kind, the harness and model, the session and turn when known, the Claude Code session that ran the command, a one-line detail and a fingerprint: the kind and a sha-256 of the detail with ids, UUIDs, paths, digests, numbers and quoted values replaced, cut to 8 hex digits (`usage-error-3fa9c1d2`), so occurrences of one problem group together.
+
+| kind | recorded by | when |
+|---|---|---|
+| malformed-envelope | the supervisor, `xr recover --finish`, `xr record` | a turn or a subagent report ended without a valid envelope (the detail says what was wrong) |
+| stalled | `xr wait`, `xr list --json` | a running turn's log stopped growing for the stall window; once per turn |
+| timeout | the supervisor, `xr recover --finish` | xr killed the turn at `--max-time` |
+| lost | any observer that records `lost` | a turn's unit stopped with no `end` |
+| breaker-trip | every command | a launch refused by the retry breaker |
+| reply-refused | `xr reply` | a refused reply (missing, unknown or stale answers, no open question, a busy session) |
+| usage-error, internal-error | every command | any other exit 2, any exit 70 |
+| unanswered-question | `xr health`, when it reads the log | a turn's questions without `xr reply` for an hour (`XR_UNANSWERED_S`); never written |
+| guard-denial, cli-usage, retried-launch | `xr friction add` (the xr-bridge mod) | peer-guard denied an xr command; an xr Bash command exited 2 with no friction of xr's own; the same launch ran again within minutes |
+
+Recording is best effort: it runs under the state lock, and a failure to record is swallowed, so friction never changes what a command does or exits with. A `cli-usage` added within 2 minutes of a usage error, breaker trip or refused reply that xr recorded for the same Claude Code session is that failure and is not recorded again (`xr friction add` prints `covered <fingerprint>`); one with no such twin is a failure xr never saw, such as the wrapper's build failing.
+
+`xr health` reads the friction of the last `--days` (7) against the same span before it: counts by kind and harness with their trend (new, up, down, flat), the top fingerprints with their counts, harnesses, latest example and the sessions they came from, then the reviewer table of `xr calib`. `xr friction resolve <fingerprint> --commit <sha>` records a fix; health then hides the fingerprint until it occurs again after the resolution, and shows it as regressed. `--json` prints the same as one object; its `alert` lists the fingerprints that need work: unresolved with at least 3 occurrences in the window, or regressed. The xr-bridge mod shows a one-line band at session start when `alert` is not empty, pointing at the `/xr-improve` skill, which takes the top item through a fix, a build, a review by another model and the user's go-ahead to merge.
+
 ## Install
 
 ```sh
@@ -129,7 +150,7 @@ The project is a Maven build (`pom.xml`, Java 27, no runtime dependencies), so `
 
 ## State
 
-State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`, the append-only event log, `state.lock`, the one lock every decision takes, and `runs/<id>/` with each run's brief, prompts (`turn-<n>-message.md`), turn specs (`turn-<n>-spec.json`), envelopes, turn logs and omp sessions.
+State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`, the append-only event log, `friction.jsonl`, the friction log (above), `state.lock`, the one lock every decision and every friction append takes, and `runs/<id>/` with each run's brief, prompts (`turn-<n>-message.md`), turn specs (`turn-<n>-spec.json`), envelopes, turn logs and omp sessions.
 
 ## Plan review
 

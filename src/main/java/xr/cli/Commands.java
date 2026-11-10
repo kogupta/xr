@@ -124,17 +124,20 @@ public final class Commands {
 
     /// A review, impl or plan session in omp, codex, claude or zcode (see [Kind]).
     public static int start(Flags f, Kind.Name name) throws IOException, InterruptedException {
-        var args = SessionArgs.Start.parse(f, name);
         var opts = Turns.Options.parse(f);
+        // a retried request gets its first receipt before any check of the model, the project or IntelliJ
+        var brief = f.positional().size() == 1 ? readArg(f.positional().getFirst(), true) : "";
+        var idem = opts.idem(name.key(), f, List.of(brief));
+        var replayed = Turns.replayed(idem, opts);
+        if (replayed.isPresent()) return replayed.get();
+        var args = SessionArgs.Start.parse(f, name);
         var kind = args.kind();
         var harness = kind.harness();
         if (harness instanceof Omp) checkOmpFlags();
         if (harness instanceof Zcode) Zcode.checkZcodeFlags();
         var resolved = harness.resolve(args.model(), args.thinking());
         var nav = nav(kind, args.project());
-        var brief = readArg(args.brief(), true);
         if (harness instanceof Claude && kind instanceof Kind.Impl) Claude.build(brief); // refuses before any model turn
-        var idem = opts.idem(name.key(), f, List.of(brief));
         return Turns.launch(new Launcher.Request(Optional.empty(), harness.id(), idem, false, h -> {
             var runDir = newRunDir(Reviews.STATE);
             Files.writeString(runDir.resolve("brief.md"), brief);
@@ -153,15 +156,17 @@ public final class Commands {
 
     /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result itself after every turn (see [Chore#verify]).
     public static int chore(Flags f) throws IOException, InterruptedException {
-        var args = SessionArgs.Chore.parse(f);
         var opts = Turns.Options.parse(f);
+        var brief = f.positional().size() == 1 ? readArg(f.positional().getFirst(), true) : "";
+        var idem = opts.idem("chore", f, List.of(brief));
+        var replayed = Turns.replayed(idem, opts);
+        if (replayed.isPresent()) return replayed.get();
+        var args = SessionArgs.Chore.parse(f);
         var model = args.model();
         if (args.harness() instanceof xr.harness.Agy && !AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
         }
-        var brief = readArg(args.brief(), true);
         Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
-        var idem = opts.idem("chore", f, List.of(brief));
         return Turns.launch(new Launcher.Request(Optional.empty(), args.harness().id(), idem, false, h -> {
             var runDir = newRunDir(Reviews.STATE);
             Files.writeString(runDir.resolve("brief.md"), brief);
@@ -238,9 +243,12 @@ public final class Commands {
     public static int ask(Flags f) throws IOException, InterruptedException {
         var args = SessionArgs.Ask.parse(f);
         var opts = Turns.Options.parse(f);
+        var message = readArg(args.message(), false);
+        var idem = opts.idem("ask", f, List.of(message));
+        var replayed = Turns.replayed(idem, opts);
+        if (replayed.isPresent()) return replayed.get();
         var found = Reviews.history().find(args.id());
         var id = found.id();
-        var message = readArg(args.message(), false);
         var turnKind = args.forKind(found.kind());
         Optional<Ide.Nav> nav = Optional.empty();
         if (turnKind instanceof SessionArgs.Ask.Turn.Agent(var kind, var askedThinking)) {
@@ -252,7 +260,6 @@ public final class Commands {
             nav = Optional.of(nav(kind, found.project()));
         }
         var navMode = nav;
-        var idem = opts.idem("ask", f, List.of(message));
         return Turns.launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
             var review = h.find(id);
             Turns.refuseOpenQuestions(h, review);
@@ -266,8 +273,10 @@ public final class Commands {
                 review = review.withAddDirs(List.copyOf(dirs));
             }
             var maxTime = args.maxTime().orElse(review.kind().defaultMaxTime());
+            var latest = review.latest().n();
             return switch (turnKind) {
-                case SessionArgs.Ask.Turn.Chore c -> new Launcher.Prepared(new TurnSpec.Chore(review, n, message, maxTime), List.of(), List.of());
+                case SessionArgs.Ask.Turn.Chore c -> new Launcher.Prepared(new TurnSpec.Chore(review, n, Turns.framed(Turns.MessageKind.FOLLOW_UP, id, latest, message), maxTime),
+                        List.of(), List.of());
                 case SessionArgs.Ask.Turn.Agent(var kind, var askedThinking) -> {
                     var dispositions = switch (kind) {
                         case Kind.Review r -> reviewDispositions(h, review, message);
@@ -278,7 +287,8 @@ public final class Commands {
                     var last = review.latest();
                     var thinking = askedThinking.orElseGet(() -> last.thinking()
                             .orElseThrow(() -> new UserError("the last turn of " + id + " has no thinking level; pass --thinking")));
-                    var turn = new TurnSpec.Agent(review.withKind(kind), kind, n, text, thinking, maxTime, navMode.orElseThrow());
+                    var turn = new TurnSpec.Agent(review.withKind(kind), kind, n, Turns.framed(Turns.MessageKind.FOLLOW_UP, id, latest, text), thinking, maxTime,
+                            navMode.orElseThrow());
                     yield new Launcher.Prepared(turn, List.of(), dispositions.isEmpty() ? List.of() : List.of(new Event.Dispositions(id, n, dispositions)));
                 }
             };

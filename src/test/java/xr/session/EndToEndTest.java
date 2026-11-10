@@ -146,6 +146,11 @@ class EndToEndTest {
         }
     }
 
+    /// An `xr ask` message as the worker gets it: a follow-up to turn 1.
+    static String followUp(String id, String text) {
+        return "<xr-message kind=\"follow-up\" session=\"" + id + "\" turn=\"1\">\n" + text + "\n</xr-message>\n";
+    }
+
     static String msg(Run r) {
         return "exit " + r.exit() + "\nstdout:\n" + r.out() + "\nstderr:\n" + r.err();
     }
@@ -223,7 +228,8 @@ class EndToEndTest {
         var t2 = history().find(id).latest();
         assertEquals(new TurnNo(2), t2.n());
         assertEquals("done", t2.stateKey());
-        assertEquals("Resume working from where you stopped.", Files.readString(history().find(id).runDir().resolve("turn-2-message.md")));
+        assertEquals("<xr-message kind=\"notification\" session=\"" + id + "\" turn=\"1\">\nResume working from where you stopped.\n</xr-message>\n",
+                Files.readString(history().find(id).runDir().resolve("turn-2-message.md")));
     }
 
     @Test
@@ -298,14 +304,42 @@ class EndToEndTest {
         assertEquals(137, xr(Map.of("XR_TEST_HALT_AT", "after-spec"), "ask", id, "first").exit());
         assertTrue(Files.exists(run.resolve("turn-2-spec.json")));
         assertEquals(137, xr(Map.of("XR_TEST_HALT_AT", "after-message"), "ask", id, "second").exit());
-        assertEquals("second", Files.readString(run.resolve("turn-2-message.md")));
+        assertEquals(followUp(id, "second"), Files.readString(run.resolve("turn-2-message.md")));
         assertEquals(1, history().find(ReviewId.of(id)).turns().size(), "no launch yet");
         var third = xr("ask", id, "third");
         assertEquals(0, third.exit(), msg(third));
         var t2 = history().find(ReviewId.of(id)).latest();
         assertEquals(new TurnNo(2), t2.n(), "the retry reuses the turn number");
-        assertEquals("third", Files.readString(run.resolve("turn-2-message.md")));
+        assertEquals(followUp(id, "third"), Files.readString(run.resolve("turn-2-message.md")));
         assertEquals(Chore.sha256(Files.readAllBytes(run.resolve("turn-2-spec.json"))), t2.launch().orElseThrow().specSha256());
+    }
+
+    @Test
+    void aRetryWithAKnownIdemKeyGetsItsReceiptBeforeAnyPreflight() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE), turn("s1", "\"final\":" + DONE));
+        var first = run(impl(s, "--idem", "k1"));
+        assertEquals(0, first.exit(), msg(first));
+        var id = session().value();
+        // without XR_FAKE_HARNESS=1 the model check refuses the fake harness, standing in for a preflight that fails on the retry
+        var retried = run(Map.of("XR_FAKE_HARNESS", "0"), impl(s, "--idem", "k1"));
+        assertEquals(0, retried.exit(), msg(retried));
+        assertTrue(retried.err().contains("(an earlier launch with this --idem key)"), msg(retried));
+        assertEquals(0, xr("ask", id, "more", "--thinking", "low", "--idem", "k2").exit());
+        var askAgain = xr(Map.of("XR_FAKE_HARNESS", "0"), "ask", id, "more", "--thinking", "low", "--idem", "k2");
+        assertEquals(0, askAgain.exit(), msg(askAgain));
+        assertTrue(askAgain.err().contains(id + " turn 2 done (an earlier launch with this --idem key)"), msg(askAgain));
+        assertEquals(2, history().find(ReviewId.of(id)).turns().size(), "no launch from a retry");
+        var fresh = run(Map.of("XR_FAKE_HARNESS", "0"), impl(s, "--idem", "k3"));
+        assertEquals(2, fresh.exit(), "a new key goes through the checks: " + msg(fresh));
+    }
+
+    @Test
+    void aMissingBriefIsAUsageError() throws Exception {
+        var args = impl(script(turn("s1", "\"final\":" + DONE)));
+        args.set(args.size() - 1, home.resolve("missing.md").toString());
+        var r = run(args);
+        assertEquals(2, r.exit(), msg(r));
+        assertTrue(r.err().contains("no such file: " + home.resolve("missing.md")), msg(r));
     }
 
     @Test

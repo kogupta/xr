@@ -141,7 +141,7 @@ public record Zcode() implements SessionHarness {
         if (response.isBlank() && root.get("error") instanceof Json.Obj e) {
             response = "error: " + Optional.ofNullable(e.str("message")).orElse("(no message)");
         }
-        return new TurnResult(Optional.ofNullable(session), response, List.of());
+        return new TurnResult(Optional.ofNullable(session), response, List.of(), Optional.empty(), true);
     }
 
     /// Fails fast when the runtime is missing or renamed the flags xr depends on, instead of

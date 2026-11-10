@@ -48,6 +48,26 @@ public interface Units {
     /// `systemctl --user reset-failed`, so a failed unit does not stay loaded once its turn is recorded.
     void resetFailed(String unit) throws IOException, InterruptedException;
 
+    /// When a unit became active, on the wall clock (`ActiveEnterTimestamp`, whole seconds) and on CLOCK_MONOTONIC (`ActiveEnterTimestampMonotonic`, microseconds), which does not count time the host is suspended.
+    record Activation(java.time.Instant wall, long monoMicros) {}
+
+    /// The unit's [Activation]; empty when the unit is not loaded or never became active.
+    java.util.Optional<Activation> activation(String unit) throws IOException, InterruptedException;
+
+    /// The output of `systemctl show --timestamp=unix -p ActiveEnterTimestamp,ActiveEnterTimestampMonotonic <unit>`: `ActiveEnterTimestamp=@<seconds>` (empty when never active) and `ActiveEnterTimestampMonotonic=<microseconds>` (0 when never active).
+    static java.util.Optional<Activation> parseActivation(String output) {
+        var props = new LinkedHashMap<String, String>();
+        for (var line : output.lines().toList()) {
+            var eq = line.indexOf('=');
+            if (eq > 0) props.put(line.substring(0, eq), line.substring(eq + 1).strip());
+        }
+        var wall = props.getOrDefault("ActiveEnterTimestamp", "");
+        var mono = longNum(props.get("ActiveEnterTimestampMonotonic"));
+        if (!wall.startsWith("@") || mono <= 0) return java.util.Optional.empty();
+        var seconds = longNum(wall.substring(1));
+        return seconds <= 0 ? java.util.Optional.empty() : java.util.Optional.of(new Activation(java.time.Instant.ofEpochSecond(seconds), mono));
+    }
+
     /// The properties [#show] asks for; `Id` pairs each block of the answer with its unit.
     List<String> PROPERTIES = List.of("Id", "LoadState", "ActiveState", "SubState", "Result", "ExecMainCode", "ExecMainStatus", "ExecMainPID", "InvocationID");
 

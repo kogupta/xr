@@ -64,6 +64,9 @@ class PrecedenceTest {
         var started = finish(REVIEW, 2, false, SESSION);
         assertEquals(TurnStatus.FAILED, started.status());
         assertEquals(2, started.exit(), "the harness code is kept in end.exit");
+        // any event the parser reads shows the harness ran, even one it extracts nothing from
+        assertEquals(TurnStatus.FAILED, finish(REVIEW, 2, false, "{\"type\":\"error\",\"message\":\"rate limited\"}").status());
+        assertEquals(TurnStatus.FAILED, finish(REVIEW, 2, false, "{\"type\":\"turn_start\"}", "not json").status());
         // a complete done envelope does not make a non-zero exit done
         assertEquals(TurnStatus.FAILED, finish(REVIEW, 1, false, SESSION, answer(REVISE)).status());
     }

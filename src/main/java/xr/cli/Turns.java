@@ -70,9 +70,7 @@ public final class Turns {
         var receipt = launcher().launch(request);
         if (receipt.isEmpty()) return ExitCode.OK.code; // XR_DRY_RUN
         var r = receipt.get();
-        if (opts.json()) IO.println(Json.write(r.json()));
-        else System.err.println("xr: " + r.id() + " turn " + r.turn() + " " + r.state() + (r.replayed() ? " (an earlier launch with this --idem key)" : "") + "  unit "
-                + r.unit() + "  next: " + r.next());
+        printReceipt(r, opts);
         if (opts.detach() || r.replayed()) return ExitCode.OK.code;
         var outcome = new Waiter(Reviews.LOG, units(), System.err).await(List.of(new Waiter.Target(r.id(), r.turn())), Waiter.For.END, false, Optional.empty(),
                 Waiter.STALL);
@@ -83,6 +81,19 @@ public final class Turns {
             printTurn(outcome.history(), view.review(), view.turn());
         }
         return outcome.exit();
+    }
+
+    /// A retried request whose `--idem` key is known: prints the first launch's receipt and gives the exit code, before the verb checks anything else. Each launching verb calls it first, with the identity [Options#idem] computes from its arguments as typed.
+    static Optional<Integer> replayed(Optional<Event.Idem> idem, Options opts) throws IOException, InterruptedException {
+        var receipt = launcher().replay(idem);
+        receipt.ifPresent(r -> printReceipt(r, opts));
+        return receipt.map(r -> ExitCode.OK.code);
+    }
+
+    static void printReceipt(Launcher.Receipt r, Options opts) {
+        if (opts.json()) IO.println(Json.write(r.json()));
+        else System.err.println("xr: " + r.id() + " turn " + r.turn() + " " + r.state() + (r.replayed() ? " (an earlier launch with this --idem key)" : "") + "  unit "
+                + r.unit() + "  next: " + r.next());
     }
 
     /// What a foreground launch prints when its turn settles: a header, the final text, and the description of the outcome.
@@ -121,8 +132,6 @@ public final class Turns {
         var pos = f.positional();
         if (pos.size() < 2) throw new UserError("usage: xr reply <id> [--turn N] Q1=\"answer\" Q2=@file ...");
         var opts = Options.parse(f);
-        var found = Reviews.history().find(Optional.of(pos.getFirst()));
-        var id = found.id();
         var answers = new LinkedHashMap<String, String>();
         for (var arg : pos.subList(1, pos.size())) {
             var eq = arg.indexOf('=');
@@ -133,10 +142,14 @@ public final class Turns {
             if (text.isBlank()) throw new UserError("the answer to " + qid + " is empty");
             answers.put(qid, text);
         }
+        var idem = opts.idem("reply", f, List.copyOf(answers.values()));
+        var replayed = replayed(idem, opts);
+        if (replayed.isPresent()) return replayed.get();
+        var found = Reviews.history().find(Optional.of(pos.getFirst()));
+        var id = found.id();
         var askedTurn = f.get("turn").map(Args::turnNumber);
         var maxTime = f.get("max-time").map(Args::maxTime);
         var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project())) : Optional.<xr.ide.Ide.Nav>empty();
-        var idem = opts.idem("reply", f, List.copyOf(answers.values()));
         return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
             var review = h.find(id);
             var latest = review.latest();
@@ -172,6 +185,22 @@ public final class Turns {
         var b = new StringBuilder("<xr-message kind=\"answer\" session=\"" + xml(id.value()) + "\" turn=\"" + asked + "\">\n");
         for (var i : items) b.append("<answer id=\"").append(xml(i.question().value())).append("\">").append(xml(i.text())).append("</answer>\n");
         return b.append("</xr-message>\n").toString();
+    }
+
+    /// The kinds of orchestrator text that are not answers.
+    enum MessageKind {
+        FOLLOW_UP("follow-up"), NOTIFICATION("notification");
+
+        final String key;
+
+        MessageKind(String key) {
+            this.key = key;
+        }
+    }
+
+    /// `<xr-message kind="follow-up|notification" session="<id>" turn="<n>">` around the XML-escaped text. `turn` is the turn the message responds to, as in [#answerMessage]: the latest turn for a follow-up, the interrupted turn for a notification.
+    static String framed(MessageKind kind, ReviewId id, TurnNo about, String text) {
+        return "<xr-message kind=\"" + kind.key + "\" session=\"" + xml(id.value()) + "\" turn=\"" + about + "\">\n" + xml(text) + "\n</xr-message>\n";
     }
 
     static String xml(String s) {
@@ -216,14 +245,15 @@ public final class Turns {
         var units = units();
         var id = Reviews.history().find(Optional.of(f.positional().getFirst())).id();
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
-        var unit = Reviews.LOG.transaction(tx -> {
+        var target = Reviews.LOG.transaction(tx -> {
             var review = tx.history().find(id);
             var t = review.latest();
             if (t.origin() instanceof Turn.Origin.Legacy) throw new UserError("turn " + t.n() + " of " + id + " started before units; xr cannot cancel it");
             if (t.phase().terminal()) throw new UserError("turn " + t.n() + " of " + id + " is already " + t.stateKey());
             if (t.progress().cancel().isEmpty()) tx.append(new Event.Cancel(id, t.n(), Instant.now()));
-            return t.unit().orElseThrow();
+            return t;
         });
+        var unit = target.unit().orElseThrow();
         var stop = units.stop(unit);
         if (!stop.ok() && !stop.output().contains("not loaded")) {
             System.err.println("xr: systemctl --user stop " + unit + " failed (exit " + stop.exit() + "): " + stop.output().strip());
@@ -232,7 +262,7 @@ public final class Turns {
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
         var h = Reviews.LOG.readQuietly();
         var review = h.find(id);
-        var t = review.latest();
+        var t = turn(review, target.n()); // a turn launched since the stop is not the one cancelled
         if (!t.phase().terminal()) {
             System.err.println("xr: " + unit + " is still stopping; turn " + t.n() + " of " + id + " stays cancelling");
             return ExitCode.FAILED.code;
@@ -248,12 +278,12 @@ public final class Turns {
         if (f.get("resume").isPresent()) return resume(f, f.get("resume").get());
         Observer.sweepAll(Reviews.LOG, units());
         var h = Reviews.history();
+        // launchers write their *.tmp files under the state lock, so a file found under it is a dead launcher's
+        Reviews.LOG.transaction(tx -> {
+            for (var review : tx.history().reviews().values()) deleteTmp(review.runDir());
+            return null;
+        });
         for (var review : h.reviews().values()) {
-            try (var files = Files.list(review.runDir())) {
-                for (var tmp : files.filter(p -> p.getFileName().toString().endsWith(".tmp")).toList()) Files.deleteIfExists(tmp);
-            } catch (java.nio.file.NoSuchFileException gone) {
-                // a run directory removed by hand
-            }
             var t = review.latest();
             var line = switch (t.phase()) {
                 case LOST -> "lost       " + (t.progress().harnessExit().isPresent() ? "xr recover --finish " + review.id() + "  or  " : "") + "xr recover --resume " + review.id();
@@ -264,6 +294,15 @@ public final class Turns {
             if (line != null) IO.println(review.id() + ":" + t.n() + "  " + line);
         }
         return ExitCode.OK.code;
+    }
+
+    /// Deletes the `*.tmp` files of `runDir`; the caller holds the state lock.
+    static void deleteTmp(java.nio.file.Path runDir) throws IOException {
+        try (var files = Files.list(runDir)) {
+            for (var tmp : files.filter(p -> p.getFileName().toString().endsWith(".tmp")).toList()) Files.deleteIfExists(tmp);
+        } catch (java.nio.file.NoSuchFileException gone) {
+            // a run directory removed by hand
+        }
     }
 
     /// `xr recover --finish <id>`: a lost turn whose supervisor died after the harness exited gets the supervisor's post-processing with the recorded exit code, and its `end`. Without a `harness-exit` xr cannot apply the status precedence, so it refuses; it never finishes a cancelled turn.
@@ -289,21 +328,28 @@ public final class Turns {
         });
         if (!recorded) throw new UserError("turn " + t.n() + " of " + id + " changed while it was being finished; see xr status " + id);
         var after = Reviews.LOG.readQuietly();
-        var finished = after.find(id).latest();
+        var finished = turn(after.find(id), t.n()); // a turn launched since this one ended is not the one finished
         printTurn(after, after.find(id), finished);
         return Outcomes.exitCode(after, after.find(id), finished, false);
+    }
+
+    /// Turn `n` of `review`, which exists: the caller read it from the log earlier.
+    static Turn turn(Review review, TurnNo n) {
+        return review.turns().stream().filter(x -> x.n().equals(n)).findFirst().orElseThrow();
     }
 
     /// `xr recover --resume <id>`: the next turn of a session whose latest turn was lost or cancelled, through the normal launch path. A turn that started resumes the harness session with "Resume working from where you stopped."; one that never started is relaunched with its own message, in the harness session of an earlier turn or in a new conversation.
     static int resume(Flags f, String arg) throws IOException, InterruptedException {
         var opts = Options.parse(f);
+        var idem = opts.idem("recover-resume", f, List.of());
+        var replayed = replayed(idem, opts);
+        if (replayed.isPresent()) return replayed.get();
         var units = units();
         var found = Reviews.history().find(Optional.of(arg));
         var id = found.id();
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
         var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project())) : Optional.<xr.ide.Ide.Nav>empty();
         var maxTime = f.get("max-time").map(Args::maxTime);
-        var idem = opts.idem("recover-resume", f, List.of());
         return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
             var review = h.find(id);
             var lost = review.latest();
@@ -317,7 +363,8 @@ public final class Turns {
             if (started && session.isEmpty()) {
                 throw new UserError("turn " + lost.n() + " of " + id + " has no harness session id to resume; relaunch the brief as a new session:\n  " + relaunch(review, spec));
             }
-            var message = started ? "Resume working from where you stopped." : Files.readString(spec.message());
+            // a turn that never started gets its own message again, already framed when it was a follow-up or an answer
+            var message = started ? framed(MessageKind.NOTIFICATION, id, lost.n(), RESUME) : Files.readString(spec.message());
             var resumed = session.map(review::withSession).orElse(review);
             var n = review.nextTurn();
             var limit = maxTime.orElse(spec.maxTime());
@@ -330,10 +377,13 @@ public final class Turns {
         }), opts);
     }
 
-    /// The harness session to continue: from the `end` events, the `launch` events (claude's `--session-id`), or the interrupted turn's own log through the harness parser.
+    static final String RESUME = "Resume working from where you stopped.";
+
+    /// The harness session to continue: from the `end` events, the `launch` events (claude's `--session-id`) of turns whose harness started, or the interrupted turn's own log through the harness parser. The id a launch reserved for a turn that never started names no conversation: claude never created it.
     static Optional<SessionId> harnessSession(Review review, Turn lost) throws IOException {
         if (review.session().isPresent()) return review.session();
         for (var t : review.turns().reversed()) {
+            if (t.progress().start().isEmpty()) continue;
             var fromLaunch = t.launch().flatMap(Event.Launch::harnessSession);
             if (fromLaunch.isPresent()) return fromLaunch;
         }

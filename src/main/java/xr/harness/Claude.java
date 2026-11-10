@@ -103,9 +103,11 @@ public record Claude() implements SessionHarness {
         Json structured = null;
         var text = "";
         var tools = new ArrayList<String>();
+        var parsed = false;
         for (var line : Files.readAllLines(log)) {
             if (line.isBlank() || !line.startsWith("{")) continue;
             if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue; // a line still being written
+            parsed = true;
             if (ev.str("session_id") != null) session = ev.str("session_id");
             switch (Optional.ofNullable(ev.str("type")).orElse("")) {
                 case "assistant" -> {
@@ -130,7 +132,7 @@ public record Claude() implements SessionHarness {
             }
         }
         return new TurnResult(Optional.ofNullable(session), result != null && !result.isBlank() ? result : text, List.copyOf(tools),
-                Optional.ofNullable(structured));
+                Optional.ofNullable(structured), parsed);
     }
 
     /// `Bash: <command>`, or the tool name; an IDE facade call is labelled as omp labels it (mcp__idea_facade4j_<tool>).

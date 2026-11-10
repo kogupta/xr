@@ -39,6 +39,11 @@ public final class Systemd implements Units {
         exec(List.of("systemctl", "--user", "reset-failed", unit));
     }
 
+    public java.util.Optional<Activation> activation(String unit) throws IOException, InterruptedException {
+        var outcome = exec(List.of("systemctl", "--user", "show", "--timestamp=unix", "-p", "ActiveEnterTimestamp,ActiveEnterTimestampMonotonic", unit));
+        return outcome.ok() ? Units.parseActivation(outcome.output()) : java.util.Optional.empty();
+    }
+
     static Outcome exec(List<String> cmd) throws IOException, InterruptedException {
         var out = Files.createTempFile("xr-systemd", ".out");
         try {

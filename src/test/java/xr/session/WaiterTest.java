@@ -6,6 +6,7 @@ import xr.state.TurnStatus;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -86,6 +87,93 @@ class WaiterTest {
         var out = waiter(s).await(List.of(new Waiter.Target(r.id(), r.turn())), Waiter.For.END, false, Optional.of(Duration.ofSeconds(10)), Duration.ofMinutes(10));
         assertEquals(12, out.exit());
         assertEquals("lost", out.views().getFirst().turn().stateKey());
+    }
+
+    /// A clock the test moves: a suspend moves the wall clock and leaves the monotonic one.
+    static final class TestClock implements Waiter.Clock {
+        Instant wall = Instant.parse("2026-11-10T10:00:00Z");
+        long mono = Duration.ofHours(50).toNanos();
+
+        public Instant wall() {
+            return wall;
+        }
+
+        public long monoNanos() {
+            return mono;
+        }
+
+        void run(Duration d) {
+            wall = wall.plus(d);
+            mono += d.toNanos();
+        }
+
+        void suspend(Duration d) {
+            wall = wall.plus(d);
+        }
+    }
+
+    record Running(Waiter.Target target, Path log) {}
+
+    /// A turn whose harness started a minute ago (`clock` now) in a unit that became active then, with no suspend since.
+    static Running running(TestState s, TestClock clock) throws Exception {
+        var r = s.start();
+        var runDir = s.history().find(r.id()).runDir();
+        var log = runDir.resolve("turn-1.jsonl");
+        var started = clock.wall.minusSeconds(60);
+        s.units.activations.put(r.unit(), new xr.unit.Units.Activation(started, (clock.mono - Duration.ofSeconds(60).toNanos()) / 1000));
+        s.log.append(new xr.state.Event.Started(r.id(), r.turn(), started, 1, "inv", log));
+        return new Running(new Waiter.Target(r.id(), r.turn()), log);
+    }
+
+    boolean stalled(Waiter w, TestState s, Waiter.Target t) throws Exception {
+        var review = s.history().find(t.id());
+        return w.stalled(t, review, review.latest(), Duration.ofMinutes(10));
+    }
+
+    @Test
+    void aSuspendDuringTheWaitIsNotIdleTime() throws Exception {
+        var s = new TestState(dir);
+        var clock = new TestClock();
+        var t = running(s, clock).target();
+        var w = new Waiter(s.log, s.units, new PrintStream(new ByteArrayOutputStream()), clock);
+        assertFalse(stalled(w, s, t));
+        clock.suspend(Duration.ofHours(8));
+        clock.run(Duration.ofSeconds(5));
+        assertFalse(stalled(w, s, t), "eight hours of suspend are not eight hours of silence");
+        clock.run(Duration.ofMinutes(8));
+        assertFalse(stalled(w, s, t));
+        clock.run(Duration.ofMinutes(1));
+        assertTrue(stalled(w, s, t), "1m before the wait and 9m05s of running time since");
+    }
+
+    @Test
+    void aSuspendBeforeTheWaitIsNotIdleTime() throws Exception {
+        var s = new TestState(dir);
+        var clock = new TestClock();
+        var t = running(s, clock).target();
+        clock.suspend(Duration.ofHours(2));
+        clock.run(Duration.ofSeconds(30));
+        var w = new Waiter(s.log, s.units, new PrintStream(new ByteArrayOutputStream()), clock);
+        assertFalse(stalled(w, s, t), "the turn has run for 90s; the two hours of suspend since its unit started do not count");
+        clock.run(Duration.ofMinutes(9));
+        assertTrue(stalled(w, s, t));
+    }
+
+    @Test
+    void aTurnSilentForTheWholeWindowStallsAtOnceAndProgressRestartsTheWindow() throws Exception {
+        var s = new TestState(dir);
+        var clock = new TestClock();
+        var running = running(s, clock);
+        var t = running.target();
+        clock.run(Duration.ofMinutes(10));
+        var w = new Waiter(s.log, s.units, new PrintStream(new ByteArrayOutputStream()), clock);
+        assertTrue(stalled(w, s, t), "silent since its start 11m ago, with no suspend");
+        Files.writeString(running.log(), "{\"type\":\"session\",\"id\":\"s1\"}\n");
+        assertFalse(stalled(w, s, t), "the log grew");
+        clock.run(Duration.ofMinutes(9));
+        assertFalse(stalled(w, s, t));
+        clock.run(Duration.ofMinutes(1));
+        assertTrue(stalled(w, s, t));
     }
 
     @Test

@@ -3,6 +3,8 @@ package xr.state;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -107,13 +109,31 @@ public record StateLog(Path file) {
         }
     }
 
-    /// The complete lines of the log. An unterminated last line is left out without a warning: it may be a write in progress, and a torn one is terminated by the next append.
+    /// The complete lines of the log, split at newline bytes before decoding, so a record cut inside a multi-byte character cannot fail the whole read. An unterminated last line is left out without a warning: it may be a write in progress, and a torn one is terminated by the next append. A complete line that is not valid UTF-8 (a torn record terminated so) becomes [#UNREADABLE], which [History#read] skips with a warning like any other unparseable line.
     List<String> lines() throws IOException {
         if (!Files.exists(file)) return List.of();
-        var text = Files.readString(file);
-        var lines = new ArrayList<>(text.lines().toList());
-        if (!text.isEmpty() && !text.endsWith("\n") && !lines.isEmpty()) lines.removeLast();
+        var bytes = Files.readAllBytes(file);
+        var lines = new ArrayList<String>();
+        var from = 0;
+        for (int i = 0; i < bytes.length; i++) {
+            if (bytes[i] != '\n') continue;
+            lines.add(decode(bytes, from, i));
+            from = i + 1;
+        }
         return lines;
+    }
+
+    /// What a complete line that is not valid UTF-8 reads as: not JSON, so it is skipped and counted.
+    static final String UNREADABLE = "(not valid UTF-8)";
+
+    private static String decode(byte[] bytes, int from, int to) {
+        var end = to > from && bytes[to - 1] == '\r' ? to - 1 : to;
+        try {
+            return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes, from, end - from)).toString();
+        } catch (CharacterCodingException e) {
+            return UNREADABLE;
+        }
     }
 
     /// The history, with one warning on stderr when lines were skipped.

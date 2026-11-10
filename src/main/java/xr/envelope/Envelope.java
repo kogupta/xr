@@ -87,13 +87,13 @@ public sealed interface Envelope {
         }
     }
 
-    /// A question's id (`Q1`): it must fit a `Q1=<answer>` argument of `xr reply` and an XML attribute, so letters, digits, `.`, `_` and `-` only.
+    /// A question's id (`Q1`): it must fit a `Q1=<answer>` argument of `xr reply` and an XML attribute, so letters, digits, `.`, `_` and `-` only, starting with a letter or digit (`xr reply` reads an argument starting with `-` as a flag).
     record QuestionId(String value) {
-        static final Pattern SHAPE = Pattern.compile("[A-Za-z0-9._-]+");
+        static final Pattern SHAPE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
         public QuestionId {
             if (value == null || !SHAPE.matcher(value).matches()) {
-                throw new MalformedEnvelope("a question id is letters, digits, '.', '_' or '-': '" + value + "'");
+                throw new MalformedEnvelope("a question id is letters, digits, '.', '_' or '-', starting with a letter or digit: '" + value + "'");
             }
         }
 

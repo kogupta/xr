@@ -38,7 +38,7 @@ public final class PostProcess {
         var session = result.sessionId().map(SessionId::new);
         if (killed) return new Finish(TurnStatus.TIMEOUT, exit, session, Optional.empty(), Optional.empty(), Optional.empty());
         if (exit != 0) {
-            var started = result.sessionId().isPresent() || !result.finalText().isBlank() || !result.toolCalls().isEmpty() || result.structured().isPresent();
+            var started = result.sessionId().isPresent() || result.parsedEvents();
             return new Finish(started ? TurnStatus.FAILED : TurnStatus.HARNESS_FAILED, exit, session, Optional.empty(), Optional.empty(), Optional.empty());
         }
         var reading = Envelope.read(result, review.kind().expect());

@@ -50,6 +50,29 @@ class StateLogTest {
     }
 
     @Test
+    void aRecordTornInsideAMultiByteCharacterIsIgnoredThenSkipped(@TempDir Path state) throws Exception {
+        var log = StateLog.in(state);
+        log.append(EventCodec.parse(HistoryTest.START_1));
+        // the first two bytes of a three-byte character (U+2014), as a crash leaves them
+        var torn = HistoryTest.END_1.replace("\"exit\":0", "\"title\":\"a").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (var out = Files.newOutputStream(log.file(), java.nio.file.StandardOpenOption.APPEND)) {
+            out.write(torn, 0, 40);
+            out.write(new byte[] {(byte) 0xE2, (byte) 0x80});
+        }
+        assertEquals(1, log.readQuietly().events().size(), "an unterminated tail is left out");
+        assertEquals(List.of(), log.readQuietly().skipped());
+
+        log.append(EventCodec.parse(HistoryTest.END_1));
+        var history = log.read();
+        assertEquals(List.of(2), history.skipped().stream().map(History.Skipped::line).toList(), "the terminated torn record is one skipped line");
+        assertEquals(2, history.events().size());
+        assertInstanceOf(Event.End.class, history.events().getLast());
+        // and later decisions still go through
+        log.append(EventCodec.parse(HistoryTest.START_2));
+        assertEquals(3, log.readQuietly().events().size());
+    }
+
+    @Test
     void aDecisionOfSeveralEventsIsOneBatchLine(@TempDir Path state) throws Exception {
         var log = StateLog.in(state);
         log.append(EventCodec.parse(HistoryTest.START_1));

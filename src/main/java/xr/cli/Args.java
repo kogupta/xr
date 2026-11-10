@@ -58,10 +58,19 @@ public final class Args {
         }
     }
 
+    /// A message argument: `-` for stdin, `@file`, or (`fileByDefault`, a brief) a file path. A file that does not exist is a usage error naming it.
     static String readArg(String arg, boolean fileByDefault) throws IOException {
         if (arg.equals("-")) return new String(System.in.readAllBytes(), UTF_8);
-        if (arg.startsWith("@")) return Files.readString(Path.of(arg.substring(1)));
-        return fileByDefault ? Files.readString(Path.of(arg)) : arg;
+        if (arg.startsWith("@")) return readFile(Path.of(arg.substring(1)));
+        return fileByDefault ? readFile(Path.of(arg)) : arg;
+    }
+
+    private static String readFile(Path path) throws IOException {
+        try {
+            return Files.readString(path);
+        } catch (java.nio.file.NoSuchFileException e) {
+            throw new UserError("no such file: " + path);
+        }
     }
 
     static String firstLine(String s) {

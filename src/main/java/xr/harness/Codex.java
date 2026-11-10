@@ -108,9 +108,11 @@ public record Codex() implements SessionHarness {
         String session = null;
         var text = "";
         var tools = new ArrayList<String>();
+        var parsed = false;
         for (var line : Files.readAllLines(log)) {
             if (line.isBlank() || !line.startsWith("{")) continue;
             if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue; // a line still being written
+            parsed = true;
             switch (Optional.ofNullable(ev.str("type")).orElse("")) {
                 case "thread.started" -> session = ev.str("thread_id");
                 case "item.completed" -> {
@@ -126,6 +128,6 @@ public record Codex() implements SessionHarness {
                 default -> { }
             }
         }
-        return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools));
+        return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools), Optional.empty(), parsed);
     }
 }

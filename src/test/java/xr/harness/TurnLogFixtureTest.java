@@ -45,6 +45,19 @@ class TurnLogFixtureTest {
     }
 
     @Test
+    void anEventWithNothingToExtractStillCountsAsParsed(@TempDir Path run) throws IOException {
+        Files.writeString(run.resolve("turn-1.jsonl"), "{\"type\":\"error\",\"message\":\"stream disconnected\"}\n");
+        for (SessionHarness h : List.of(new Claude(), new Codex(), new Omp())) {
+            var r = h.parse(run, 1);
+            assertTrue(r.parsedEvents(), h.name());
+            assertEquals(Optional.empty(), r.sessionId(), h.name());
+        }
+        Files.writeString(run.resolve("turn-2.jsonl"), "Error: not logged in\n");
+        for (SessionHarness h : List.of(new Claude(), new Codex(), new Omp())) assertFalse(h.parse(run, 2).parsedEvents(), h.name());
+        assertFalse(new Claude().parse(run, 3).parsedEvents(), "no log at all");
+    }
+
+    @Test
     void claudeStructuredOutputIsKept(@TempDir Path run) throws IOException {
         Files.writeString(run.resolve("turn-1.jsonl"), """
                 {"type":"result","session_id":"s","result":"prose","structured_output":{"verdict":"AGREE","summary":"ok","findings":[]}}

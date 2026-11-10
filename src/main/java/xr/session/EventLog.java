@@ -17,9 +17,11 @@ public final class EventLog {
         String session = null;
         var tools = new ArrayList<String>();
         var text = "";
+        var parsed = false;
         for (var line : Files.readAllLines(log)) {
             if (line.isBlank() || !line.startsWith("{")) continue;
             if (!(Json.tryParse(line).orElse(null) instanceof Json.Obj ev)) continue; // a line still being written
+            parsed = true;
             // agy stream-json: init carries the conversation id, a tool step is reported ACTIVE then DONE (count the DONE), and result carries the whole final response.
             switch (Optional.ofNullable(ev.str("event")).orElse("")) {
                 case "init" -> session = ev.str("conversation_id");
@@ -46,7 +48,7 @@ public final class EventLog {
                 default -> { }
             }
         }
-        return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools));
+        return new TurnResult(Optional.ofNullable(session), text, List.copyOf(tools), Optional.empty(), parsed);
     }
 
     /// omp invokes MCP tools as read (schema) / write (call) on xd://mcp__<server>_<tool>; label those by tool and op.

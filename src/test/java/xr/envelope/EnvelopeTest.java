@@ -113,5 +113,12 @@ class EnvelopeTest {
         assertThrows(MalformedEnvelope.class, () -> new Envelope.QuestionId("Q 1"));
         assertThrows(MalformedEnvelope.class, () -> new Envelope.QuestionId("Q1=x"));
         assertEquals("Q-2.b_c", new Envelope.QuestionId("Q-2.b_c").value());
+        // xr reply would read these as flags, leaving the question unanswerable
+        assertThrows(MalformedEnvelope.class, () -> new Envelope.QuestionId("--Q1"));
+        assertThrows(MalformedEnvelope.class, () -> new Envelope.QuestionId("-Q1"));
+        for (var id : java.util.List.of("Q1", "1", "Q-2.b_c", "a--b")) {
+            var f = xr.cli.Flags.parse(java.util.List.of("r1", new Envelope.QuestionId(id).value() + "=yes"), "turn");
+            assertEquals(java.util.List.of("r1", id + "=yes"), f.positional(), id + " reaches xr reply as an answer");
+        }
     }
 }

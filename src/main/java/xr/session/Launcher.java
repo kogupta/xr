@@ -172,6 +172,12 @@ public final class Launcher {
         return new Receipt(review.id(), n, unit, Turn.Phase.LAUNCHED.key(), false);
     }
 
+    /// The receipt of the earlier launch with this `--idem` key, checked under the lock before a verb validates its model, asks for IntelliJ or checks anything else that may have changed since, so a retry of a launched request gets its receipt whatever those say now. Empty without a key or for a new key; [#launch] checks again under its own lock.
+    public Optional<Receipt> replay(Optional<Event.Idem> idem) throws IOException, InterruptedException {
+        if (idem.isEmpty()) return Optional.empty();
+        return log.transaction(tx -> replay(tx.history(), idem.get()));
+    }
+
     /// A known key: the receipt of its launch with the turn's current state when the request is the same, a refusal when it is not. A launch whose launcher died after the reservation shows up as lost and is never relaunched by a replay.
     private Optional<Receipt> replay(History h, Event.Idem idem) throws IOException, InterruptedException {
         var found = h.launchWithKey(idem.key());

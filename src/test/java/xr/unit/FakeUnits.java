@@ -37,6 +37,13 @@ public final class FakeUnits implements Units {
     public void resetFailed(String unit) {
     }
 
+    /// The activations [#activation] reports; a unit missing here reports none.
+    public final Map<String, Activation> activations = new ConcurrentHashMap<>();
+
+    public java.util.Optional<Activation> activation(String unit) {
+        return java.util.Optional.ofNullable(activations.get(unit));
+    }
+
     /// The unit stops with no end: its supervisor died.
     public void gone(String unit) {
         units.remove(unit);

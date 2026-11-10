@@ -26,7 +26,7 @@ public final class Runner {
     /// What `RuntimeMaxSec` adds on top of the budgets: it is only the backstop for a hung supervisor.
     static final Duration BACKSTOP = Duration.ofSeconds(60);
 
-    static Optional<Duration> seconds(String env) {
+    public static Optional<Duration> seconds(String env) {
         return Optional.ofNullable(System.getenv(env)).filter(s -> !s.isBlank()).map(s -> Duration.ofSeconds(Long.parseLong(s.strip())));
     }
 

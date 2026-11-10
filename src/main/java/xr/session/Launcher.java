@@ -3,6 +3,7 @@ package xr.session;
 import xr.chore.Chore;
 import xr.cli.Env;
 import xr.cli.UserError;
+import xr.friction.FrictionKind;
 import xr.harness.HarnessName;
 import xr.state.Event;
 import xr.state.History;
@@ -111,7 +112,7 @@ public final class Launcher {
                             + review.id() + ":" + latest.n() + ")");
                 }
                 var tripped = Breaker.tripped(h, review);
-                if (!tripped.isEmpty() && !req.resetBreaker()) throw new UserError(breakerMessage(review, tripped));
+                if (!tripped.isEmpty() && !req.resetBreaker()) throw new UserError(breakerMessage(review, tripped), FrictionKind.BREAKER_TRIP, review.id().value());
                 if (req.resetBreaker()) before.add(new Event.BreakerReset(review.id(), Instant.now()));
             }
             var capacity = Slots.capacity(configDir, req.harness());

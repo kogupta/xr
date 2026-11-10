@@ -147,6 +147,13 @@ class LauncherTest {
         assertTrue(e.getMessage().contains("the retry breaker of " + id + " is tripped"), e.getMessage());
         assertTrue(e.getMessage().contains("turn-4.err"), e.getMessage());
         assertEquals("lost", s.history().find(id).latest().stateKey());
+        assertEquals(xr.friction.FrictionKind.BREAKER_TRIP, e.friction());
+        assertEquals(Optional.of(id.value()), e.session());
+        var lost = xr.friction.FrictionLog.of(s.log).read().occurrences();
+        assertEquals(1, lost.size(), lost.toString());
+        assertEquals(xr.friction.FrictionKind.LOST, lost.getFirst().kind());
+        assertEquals(Optional.of(new TurnNo(4)), lost.getFirst().turn());
+        assertEquals(Optional.of("fake"), lost.getFirst().harness());
 
         var reset = s.launcher.launch(s.askRequest(id, Optional.empty(), true, List.of())).orElseThrow();
         assertEquals(new TurnNo(5), reset.turn());

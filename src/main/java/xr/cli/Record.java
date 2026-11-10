@@ -1,6 +1,7 @@
 package xr.cli;
 
 import xr.chore.Chore;
+import xr.friction.FrictionLog;
 import xr.harness.CcSubagent;
 import xr.harness.HarnessName;
 import xr.ide.Ide;
@@ -77,6 +78,9 @@ public final class Record {
                     n.isFirst() ? Optional.of(new Event.Opening(kind, model, project, title, runDir)) : Optional.empty(), Launcher.orchestrator()));
             events.addAll(finish.events(review, n, false));
             tx.append(events);
+            var rid = review.id();
+            var fr = finish.friction(review, Optional.empty());
+            if (fr.isPresent()) FrictionLog.of(Reviews.LOG).observed(tx.history(), rid, Optional.of(n), fr.get().kind(), fr.get().detail());
             return new Recorded(review.id(), n);
         });
         var h = Reviews.LOG.readQuietly();

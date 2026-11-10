@@ -2,6 +2,7 @@ package xr.session;
 
 import xr.chore.Chore;
 import xr.envelope.Envelope;
+import xr.friction.FrictionKind;
 import xr.json.Json;
 import xr.plan.PlanRounds;
 import xr.state.Event;
@@ -12,6 +13,7 @@ import xr.state.TurnStatus;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +25,19 @@ public final class PostProcess {
 
     /// The decision: the `end` status, the harness exit code, the session id, the saved envelope, the verdict event of a plan or review turn, and a chore's verification report.
     public record Finish(TurnStatus status, int exit, Optional<SessionId> session, Optional<Path> envelope, Optional<Event.Verdict> verdict,
-                         Optional<String> verifyReport) {
+                         Optional<String> verifyReport, Optional<String> malformed) {
+        public Finish(TurnStatus status, int exit, Optional<SessionId> session, Optional<Path> envelope, Optional<Event.Verdict> verdict, Optional<String> verifyReport) {
+            this(status, exit, session, envelope, verdict, verifyReport, Optional.empty());
+        }
+
+        /// The friction this end is, if any: a malformed envelope (with what was wrong) or a turn killed at its time limit.
+        public Optional<Friction> friction(Review review, Optional<Duration> maxTime) {
+            return switch (status) {
+                case MALFORMED -> Optional.of(new Friction(FrictionKind.MALFORMED_ENVELOPE, xr.friction.Friction.a(review.kind().key()) + " envelope is malformed: " + malformed.orElse("no envelope")));
+                case TIMEOUT -> Optional.of(new Friction(FrictionKind.TIMEOUT, xr.friction.Friction.a(review.kind().key()) + " turn was killed at --max-time" + maxTime.map(d -> " " + xr.friction.Friction.span(d)).orElse("")));
+                default -> Optional.empty();
+            };
+        }
         /// The events of the decision, appended as one line: the verdict, then the end.
         public List<Event> events(Review review, TurnNo n, boolean recovered) {
             var out = new ArrayList<Event>();
@@ -32,6 +46,9 @@ public final class PostProcess {
             return out;
         }
     }
+
+    /// A kind of friction and its detail, as [xr.friction.FrictionLog#observed] takes them.
+    public record Friction(FrictionKind kind, String detail) {}
 
     public static Finish finish(Review review, TurnNo n, TurnFile spec, int exit, boolean killed) throws IOException, InterruptedException {
         return finish(review, n, spec.planSha256(), exit, killed);
@@ -50,7 +67,7 @@ public final class PostProcess {
         var verdict = review.kind().expect() == Envelope.Expect.VERDICT
                 ? PlanRounds.verdictEvent(review, n, reading, planSha, Instant.now()) : Optional.<Event.Verdict>empty();
         return switch (reading) {
-            case Envelope.Reading.Malformed m -> new Finish(TurnStatus.MALFORMED, exit, session, Optional.empty(), verdict, Optional.empty());
+            case Envelope.Reading.Malformed m -> new Finish(TurnStatus.MALFORMED, exit, session, Optional.empty(), verdict, Optional.empty(), Optional.of(m.error()));
             case Envelope.Reading.Valid(var envelope) -> {
                 var saved = review.runDir().resolve("turn-" + n + "-envelope.json");
                 Files.writeString(saved, Json.write(Envelope.toJson(envelope)) + "\n");

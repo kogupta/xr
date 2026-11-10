@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import xr.chore.Chore;
 import xr.cli.Env;
+import xr.friction.Friction;
+import xr.friction.FrictionKind;
+import xr.friction.FrictionLog;
 import xr.state.Event;
 import xr.state.History;
 import xr.state.ReviewId;
@@ -283,6 +286,16 @@ class EndToEndTest {
         assertTrue(message.contains("<xr-message kind=\"answer\" session=\"" + id + "\" turn=\"1\">"), message);
         assertTrue(message.contains("<answer id=\"Q1\">b &amp; &lt;c&gt;</answer>"), message);
         assertEquals(2, xr("reply", id.value(), "Q1=again").exit(), "no open question any more");
+
+        // each refused reply is friction of its own kind, about the session; the refused ask is a usage error
+        var refused = friction(FrictionKind.REPLY_REFUSED);
+        assertEquals(4, refused.size(), refused.toString());
+        assertTrue(refused.stream().allMatch(o -> o.session().equals(java.util.Optional.of(id)) && o.harness().equals(java.util.Optional.of("fake"))), refused.toString());
+        assertEquals(1, friction(FrictionKind.USAGE_ERROR).size());
+    }
+
+    List<Friction.Occurred> friction(FrictionKind kind) throws IOException {
+        return FrictionLog.of(log()).read().occurrences().stream().filter(o -> o.kind() == kind).toList();
     }
 
     @Test
@@ -322,6 +335,7 @@ class EndToEndTest {
         assertEquals(12, lost.exit(), msg(lost));
         var id = session();
         assertEquals("lost", latest().stateKey());
+        assertEquals(1, friction(FrictionKind.LOST).size());
         var listed = xr("recover");
         assertTrue(listed.out().contains(id + ":1  lost       xr recover --resume " + id), msg(listed));
         var resumed = xr("recover", "--resume", id.value());
@@ -356,6 +370,8 @@ class EndToEndTest {
         var stalled = xr("wait", id, "--stall", "2s", "--json");
         assertEquals(13, stalled.exit(), msg(stalled));
         assertTrue(stalled.out().contains("\"state\":\"stalled\""), msg(stalled));
+        assertEquals(13, xr("wait", id, "--stall", "2s").exit());
+        assertEquals(1, friction(FrictionKind.STALLED).size(), "one stall per turn, however often it is seen");
         assertEquals(12, xr("cancel", id).exit());
     }
 
@@ -365,6 +381,9 @@ class EndToEndTest {
         var killed = run(impl(s, "--max-time", "2s"));
         assertEquals(124, killed.exit(), msg(killed));
         assertEquals(TurnStatus.TIMEOUT, latest().end().orElseThrow().status());
+        var timeout = friction(FrictionKind.TIMEOUT);
+        assertEquals(1, timeout.size());
+        assertEquals("an impl turn was killed at --max-time 2s", timeout.getFirst().detail());
     }
 
     @Test

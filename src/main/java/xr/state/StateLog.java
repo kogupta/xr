@@ -52,6 +52,11 @@ public record StateLog(Path file) {
         public void append(Event event) throws IOException {
             append(List.of(event));
         }
+
+        /// One line appended to another log of the state directory (`friction.jsonl`), under the same lock and with the same torn-write handling.
+        public void appendLine(Path other, String line) throws IOException {
+            write(other, line);
+        }
     }
 
     /// Runs `body` holding the state lock. A nested transaction in the same thread joins the outer one.
@@ -92,6 +97,10 @@ public record StateLog(Path file) {
 
     /// Appends `line` and a newline. When the file does not end with a newline (a record cut short by a crash), a newline goes first, so the torn record stays one skipped line and this one starts on its own.
     private void write(String line) throws IOException {
+        write(file, line);
+    }
+
+    private static void write(Path file, String line) throws IOException {
         if (!HOLDER.isHeldByCurrentThread()) throw new IllegalStateException("an append outside a transaction");
         try (var ch = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
             var size = ch.size();
@@ -111,6 +120,11 @@ public record StateLog(Path file) {
 
     /// The complete lines of the log, split at newline bytes before decoding, so a record cut inside a multi-byte character cannot fail the whole read. An unterminated last line is left out without a warning: it may be a write in progress, and a torn one is terminated by the next append. A complete line that is not valid UTF-8 (a torn record terminated so) becomes [#UNREADABLE], which [History#read] skips with a warning like any other unparseable line.
     List<String> lines() throws IOException {
+        return completeLines(file);
+    }
+
+    /// The complete lines of any log of the state directory, read as [#lines] reads the event log.
+    public static List<String> completeLines(Path file) throws IOException {
         if (!Files.exists(file)) return List.of();
         var bytes = Files.readAllBytes(file);
         var lines = new ArrayList<String>();

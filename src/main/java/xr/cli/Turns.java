@@ -1,6 +1,8 @@
 package xr.cli;
 
 import xr.chore.Chore;
+import xr.friction.FrictionKind;
+import xr.friction.FrictionLog;
 import xr.json.Json;
 import xr.session.Kind;
 import xr.session.Launcher;
@@ -129,6 +131,14 @@ public final class Turns {
 
     /// `xr reply <id> [--turn N] Q1="..." Q2=@file`: answers every open question of the session's latest turn exactly once, and launches the next turn with them in one decision. Anything else is refused before anything is written.
     public static int reply(Flags f) throws IOException, InterruptedException {
+        try {
+            return replyTo(f);
+        } catch (UserError e) {
+            throw e.as(FrictionKind.REPLY_REFUSED, f.positional().isEmpty() ? null : f.positional().getFirst());
+        }
+    }
+
+    static int replyTo(Flags f) throws IOException, InterruptedException {
         var pos = f.positional();
         if (pos.size() < 2) throw new UserError("usage: xr reply <id> [--turn N] Q1=\"answer\" Q2=@file ...");
         var opts = Options.parse(f);
@@ -324,6 +334,8 @@ public final class Turns {
             var now = tx.history().find(id).latest();
             if (!now.n().equals(t.n()) || now.progress().accept(events.getLast()).isEmpty()) return false;
             tx.append(events);
+            var fr = result.friction(review, Optional.of(spec.maxTime()));
+            if (fr.isPresent()) FrictionLog.of(Reviews.LOG).observed(tx.history(), id, Optional.of(t.n()), fr.get().kind(), fr.get().detail());
             return true;
         });
         if (!recorded) throw new UserError("turn " + t.n() + " of " + id + " changed while it was being finished; see xr status " + id);

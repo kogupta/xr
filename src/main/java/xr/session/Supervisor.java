@@ -3,6 +3,8 @@ package xr.session;
 import xr.chore.Chore;
 import xr.cli.ExitCode;
 import xr.cli.UserError;
+import xr.friction.FrictionKind;
+import xr.friction.FrictionLog;
 import xr.state.Event;
 import xr.state.ReviewId;
 import xr.state.StateLog;
@@ -13,6 +15,7 @@ import java.lang.ProcessBuilder.Redirect;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 /// `xr run-turn <id> <n>`, the main process of a turn's unit: it loads the spec the `launch` event names, starts the harness, kills it at max-time plus grace, records `harness-exit` as soon as the harness has ended, then post-processes ([PostProcess]) and records the verdict and the terminal `end` in one transaction, and exits 0 so its unit is unloaded. The unit's own stdout and stderr go to journald.
@@ -27,6 +30,7 @@ public final class Supervisor {
         var bytes = Files.readAllBytes(launch.spec());
         if (!Chore.sha256(bytes).equals(launch.specSha256())) {
             System.err.println("xr: " + launch.spec() + " does not match the sha-256 its launch recorded; refusing to run it");
+            FrictionLog.of(log).observed(history, id, Optional.of(n), FrictionKind.INTERNAL_ERROR, "run-turn: the spec does not match the sha-256 its launch recorded");
             return ExitCode.INTERNAL_ERROR.code;
         }
         var spec = TurnFile.parse(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
@@ -78,6 +82,8 @@ public final class Supervisor {
             var events = finish.events(review, n, false);
             if (current(tx.history(), id, n).progress().accept(events.getLast()).isEmpty()) return false;
             tx.append(events);
+            var fr = finish.friction(review, Optional.of(spec.maxTime()));
+            if (fr.isPresent()) FrictionLog.of(log).observed(tx.history(), id, Optional.of(n), fr.get().kind(), fr.get().detail());
             return true;
         });
         System.out.printf("xr: %s turn %d %s (harness exit %d)%n", id, n.value(), recorded ? finish.status().key() : "was already terminal; end not recorded", exit);

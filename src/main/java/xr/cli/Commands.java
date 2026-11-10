@@ -3,6 +3,8 @@ package xr.cli;
 import xr.chore.Chore;
 import xr.envelope.Envelope;
 import xr.envelope.MalformedEnvelope;
+import xr.friction.FrictionKind;
+import xr.friction.FrictionLog;
 import xr.harness.AgyModels;
 import xr.harness.Claude;
 import xr.harness.Omp;
@@ -120,6 +122,11 @@ public final class Commands {
                   xr calib [--outcome <git repo>]            per reviewer: findings, evidence check, dispositions, independent labels,
                                              precision, labels by source; --outcome counts accepted findings whose cited lines
                                              a later commit in that repo changed
+                  xr health [--days 7] [--json]              friction by fingerprint, kind and harness against the window before,
+                                             the top unresolved items with an example and their sessions, and the calib reviewer table
+                  xr friction add --kind guard-denial|cli-usage|retried-launch --detail <text> [--session <id>]
+                                             friction seen on the Claude Code side (the xr-bridge mod)
+                  xr friction resolve <fingerprint> --commit <sha> [--note <text>]   a fix: health hides the fingerprint until it recurs
                   XR_NO_IDE=1 xr start|impl|ask ...          same as --ide off (docs-only work, no IDE tools)
                   xr facade [--project <abs dir>] <tool> [<json args>]   one IdeaFacade4J call (find, symbol, diagnostics, test, ...)
                 review-id defaults to the most recent review.""");
@@ -382,6 +389,9 @@ public final class Commands {
         var out = new ArrayList<Object>();
         for (var r : h.reviews().values()) {
             var m = Attention.json(h, r, Waiter.STALL, now);
+            if ("stalled".equals(m.get("attention"))) {
+                FrictionLog.of(Reviews.LOG).observed(h, r.id(), Optional.of(r.latest().n()), FrictionKind.STALLED, Waiter.stallDetail(r, Waiter.STALL));
+            }
             if (f.get("orchestrator").isPresent() && !f.get("orchestrator").get().equals(m.get("orchestrator"))) continue;
             if (f.get("attention").isPresent() && m.get("attention") == null) continue;
             out.add(m);

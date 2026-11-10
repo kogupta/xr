@@ -3,16 +3,19 @@ package xr;
 import xr.cli.Committee;
 import xr.cli.ExitCode;
 import xr.cli.Flags;
+import xr.cli.Frictions;
 import xr.cli.Profiles;
 import xr.cli.Record;
 import xr.cli.Templates;
 import xr.cli.Turns;
 import xr.cli.UserError;
+import xr.friction.FrictionKind;
 import xr.harness.AgyModels;
 import xr.model.ModelCache;
 import xr.session.Kind;
 
 import java.util.List;
+import java.util.Optional;
 
 import static xr.cli.Commands.*;
 
@@ -23,6 +26,7 @@ public final class Xr {
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
             usage();
+            Frictions.commandFailed(args, FrictionKind.USAGE_ERROR, Optional.empty(), "no command");
             System.exit(ExitCode.USAGE.code);
         }
         var rest = List.of(args).subList(1, args.length);
@@ -57,17 +61,23 @@ public final class Xr {
                 case "envelope-check" -> System.exit(envelopeCheck(Flags.parse(rest, "kind")));
                 case "label" -> label(Flags.parse(rest, "source"));
                 case "calib" -> calib(Flags.parse(rest, "outcome"));
+                case "friction" -> System.exit(Frictions.friction(rest));
+                case "health" -> System.exit(Frictions.health(Flags.parse(rest, "days", "json")));
                 default -> {
                     usage();
+                    Frictions.commandFailed(args, FrictionKind.USAGE_ERROR, Optional.empty(), "unknown command");
                     System.exit(ExitCode.USAGE.code);
                 }
             }
         } catch (UserError e) {
             System.err.println("xr: " + e.getMessage());
+            Frictions.commandFailed(args, e.friction(), e.session(), e.getMessage());
             System.exit(ExitCode.USAGE.code);
         } catch (Exception | StackOverflowError e) {
             System.err.println("xr: internal error: " + e);
             e.printStackTrace();
+            Frictions.commandFailed(args, FrictionKind.INTERNAL_ERROR, Optional.empty(), "internal error: " + e + java.util.Arrays.stream(e.getStackTrace())
+                    .filter(s -> s.getClassName().startsWith("xr.")).findFirst().map(s -> " at " + s).orElse(""));
             System.exit(ExitCode.INTERNAL_ERROR.code);
         }
     }

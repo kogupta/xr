@@ -1,5 +1,8 @@
 package xr.session;
 
+import xr.friction.Friction;
+import xr.friction.FrictionKind;
+import xr.friction.FrictionLog;
 import xr.state.Event;
 import xr.state.History;
 import xr.state.ReviewId;
@@ -53,6 +56,11 @@ public final class Observer {
                         known ? Optional.of(s.execMainStatus()) : Optional.empty()));
             }
             tx.append(lost);
+            var h = lost.isEmpty() ? null : tx.history();
+            for (var l : lost) {
+                var detail = Friction.a(h.find(l.id()).kind().key()) + " turn's unit stopped with no end" + l.result().map(r -> " (result " + r + l.execMainStatus().map(st -> ", status " + st).orElse("") + ")").orElse(" (unit not found)");
+                FrictionLog.of(log).observed(h, l.id(), Optional.of(l.turn()), FrictionKind.LOST, detail);
+            }
             return List.copyOf(lost);
         });
         for (var s : gone.values()) {

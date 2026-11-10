@@ -2,6 +2,8 @@ package xr.session;
 
 import xr.cli.ExitCode;
 import xr.cli.UserError;
+import xr.friction.FrictionKind;
+import xr.friction.FrictionLog;
 import xr.state.History;
 import xr.state.ReviewId;
 import xr.state.StateLog;
@@ -102,6 +104,7 @@ public final class Waiter {
         var dir = log.file().getParent();
         Files.createDirectories(dir);
         var reported = new HashSet<Target>();
+        var recordedStall = new HashSet<Target>();
         try (var watch = FileSystems.getDefault().newWatchService()) {
             dir.register(watch, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY);
             while (true) {
@@ -111,6 +114,9 @@ public final class Waiter {
                 var views = new ArrayList<View>();
                 for (var t : targets) views.add(view(h, t, mode, stall));
                 for (var v : views) {
+                    if (v.stalled() && recordedStall.add(v.target())) {
+                        FrictionLog.of(log).observed(h, v.target().id(), Optional.of(v.target().turn()), FrictionKind.STALLED, stallDetail(v.review(), stall));
+                    }
                     if (v.stalled() && mode == For.END && reported.add(v.target())) {
                         err.println("xr: " + v.target() + " has stalled: its log has not grown for " + stall.toSeconds() + "s; still waiting (--for end)");
                     }
@@ -130,6 +136,11 @@ public final class Waiter {
                 }
             }
         }
+    }
+
+    /// The detail of a stall's friction: the kind of turn and the window, not the session, so stalls of one harness group together.
+    public static String stallDetail(Review review, Duration stall) {
+        return xr.friction.Friction.a(review.kind().key()) + " turn's log did not grow for " + xr.friction.Friction.span(stall);
     }
 
     /// A target now: settled when its turn is terminal (or a legacy turn whose process is gone), or with `--for attention` when it stalled.

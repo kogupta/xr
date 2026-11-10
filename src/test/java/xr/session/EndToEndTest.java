@@ -1,0 +1,436 @@
+package xr.session;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import xr.chore.Chore;
+import xr.cli.Env;
+import xr.state.Event;
+import xr.state.History;
+import xr.state.ReviewId;
+import xr.state.StateLog;
+import xr.state.TurnNo;
+import xr.state.TurnStatus;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/// End to end with the fake harness: the real launcher, `systemd-run --user`, `xr run-turn`, the event log, `reply`, `wait`, `cancel` and `recover`, each xr call in its own JVM. Units are named `xrtest-<random>-<n>-...`, and the state and config directories are temporary. The tests fail, not skip, when the user manager is not running: systemd is a requirement.
+class EndToEndTest {
+    static final String PREFIX = "xrtest-" + HexFormat.of().toHexDigits(ThreadLocalRandom.current().nextInt());
+    static final AtomicInteger SEQ = new AtomicInteger();
+
+    static final String QUESTION = """
+            {"status":"question","summary":"need a choice","questions":[{"id":"Q1","question":"Which table?","options":["a","b"]}]}""";
+    static final String DONE = """
+            {"status":"done","summary":"did it","report":{"files_modified":["out.txt"],"report_path":null}}""";
+
+    @TempDir
+    Path home;
+    Path project;
+    Path brief;
+    String unitPrefix;
+
+    @BeforeAll
+    static void userManagerRuns() throws Exception {
+        var p = new ProcessBuilder("systemctl", "--user", "is-system-running").redirectErrorStream(true).start();
+        var state = new String(p.getInputStream().readAllBytes()).strip();
+        p.waitFor();
+        assertTrue(state.equals("running") || state.equals("degraded"), "the systemd user manager is not running (" + state + "); xr needs it");
+    }
+
+    @AfterAll
+    static void stopTestUnits() throws Exception {
+        for (var verb : List.of("stop", "reset-failed")) {
+            new ProcessBuilder("systemctl", "--user", verb, PREFIX + "-*").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor();
+        }
+    }
+
+    @BeforeEach
+    void dirs() throws IOException {
+        project = Files.createDirectories(home.resolve("proj"));
+        brief = Files.writeString(home.resolve("brief.md"), "# the task\n");
+        unitPrefix = PREFIX + "-" + SEQ.incrementAndGet();
+    }
+
+    record Run(int exit, String out, String err) {}
+
+    Run xr(Map<String, String> env, String... args) throws Exception {
+        var cmd = new ArrayList<>(List.of(Env.java(), "-cp", Env.classpath(), "xr.Xr"));
+        cmd.addAll(List.of(args));
+        var out = Files.createTempFile(home, "out", ".txt");
+        var err = Files.createTempFile(home, "err", ".txt");
+        var pb = new ProcessBuilder(cmd).directory(home.toFile()).redirectOutput(out.toFile()).redirectError(err.toFile());
+        var e = pb.environment();
+        List.of("XR_TEST_HALT_AT", "XR_DRY_RUN", "XR_STALL_S", "XR_NO_IDE").forEach(e::remove);
+        e.put("XDG_STATE_HOME", home.resolve("state").toString());
+        e.put("XDG_CONFIG_HOME", home.resolve("config").toString());
+        e.put("XR_UNIT_PREFIX", unitPrefix);
+        e.put("XR_FAKE_HARNESS", "1");
+        e.put("XR_KILL_GRACE_S", "1");
+        e.put("XR_PARSE_BUDGET_S", "5");
+        e.put("XR_ACCEPTANCE_TIMEOUT_S", "60");
+        e.putAll(env);
+        var p = pb.start();
+        if (!p.waitFor(120, TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            fail("xr " + String.join(" ", args) + " did not finish within 120s");
+        }
+        return new Run(p.exitValue(), Files.readString(out), Files.readString(err));
+    }
+
+    Run xr(String... args) throws Exception {
+        return xr(Map.of(), args);
+    }
+
+    Path script(String... turns) throws IOException {
+        return Files.writeString(home.resolve("script.json"), "{\"turns\":[" + String.join(",", turns) + "]}");
+    }
+
+    static String turn(String session, String more) {
+        return "{" + (session == null ? "" : "\"session\":\"" + session + "\",") + more + "}";
+    }
+
+    List<String> impl(Path script, String... more) {
+        var args = new ArrayList<>(List.of("impl", "--model", "fake:" + script, "--thinking", "low", "--project", project.toString(), "--ide", "off"));
+        args.addAll(List.of(more));
+        args.add(brief.toString());
+        return args;
+    }
+
+    Run run(List<String> args) throws Exception {
+        return xr(args.toArray(String[]::new));
+    }
+
+    Run run(Map<String, String> env, List<String> args) throws Exception {
+        return xr(env, args.toArray(String[]::new));
+    }
+
+    StateLog log() {
+        return StateLog.in(home.resolve("state/xr"));
+    }
+
+    History history() throws IOException {
+        return log().readQuietly();
+    }
+
+    /// The one session of this test (or the latest).
+    ReviewId session() throws IOException {
+        return history().find(java.util.Optional.empty()).id();
+    }
+
+    Turn latest() throws IOException {
+        return history().find(session()).latest();
+    }
+
+    void until(String what, Predicate<History> condition) throws Exception {
+        var deadline = Instant.now().plusSeconds(30);
+        while (!condition.test(history())) {
+            if (Instant.now().isAfter(deadline)) fail("timed out waiting until " + what);
+            Thread.sleep(100);
+        }
+    }
+
+    static String msg(Run r) {
+        return "exit " + r.exit() + "\nstdout:\n" + r.out() + "\nstderr:\n" + r.err();
+    }
+
+    @Test
+    void questionReplyDone() throws Exception {
+        var s = script(turn("s1", "\"final\":" + QUESTION), turn("s1", "\"final\":" + DONE));
+        var asked = run(impl(s));
+        assertEquals(10, asked.exit(), msg(asked));
+        var id = session();
+        assertTrue(asked.out().contains("asked 1 question(s)"), msg(asked));
+        assertTrue(asked.out().contains("next: xr reply " + id + " Q1=<answer>"), msg(asked));
+
+        // refused before anything is written
+        assertEquals(2, xr("reply", id.value(), "Q9=x").exit());
+        assertEquals(2, xr("reply", id.value(), "--turn", "2", "Q1=x").exit());
+        assertEquals(2, xr("reply", id.value(), "Q1=").exit());
+        var ask = xr("ask", id.value(), "hello");
+        assertEquals(2, ask.exit());
+        assertTrue(ask.err().contains("answer them with xr reply"), msg(ask));
+        assertEquals(1, history().find(id).turns().size());
+
+        var answered = xr("reply", id.value(), "--turn", "1", "Q1=b & <c>");
+        assertEquals(0, answered.exit(), msg(answered));
+        var h = history();
+        assertEquals("done", h.find(id).latest().stateKey());
+        assertEquals("b & <c>", h.answer(id, TurnNo.FIRST).orElseThrow().answers().getFirst().text());
+        var message = Files.readString(h.find(id).runDir().resolve("turn-2-message.md"));
+        assertTrue(message.contains("<xr-message kind=\"answer\" session=\"" + id + "\" turn=\"1\">"), message);
+        assertTrue(message.contains("<answer id=\"Q1\">b &amp; &lt;c&gt;</answer>"), message);
+        assertEquals(2, xr("reply", id.value(), "Q1=again").exit(), "no open question any more");
+    }
+
+    @Test
+    void planQuestionReplyReviseThenAskNeedsOnlyUndisposedFindings() throws Exception {
+        var plan = Files.writeString(home.resolve("PLAN.md"), "1. do it\n");
+        var revise = """
+                {"status":"done","summary":"two gaps","verdict":{"verdict":"REVISE","summary":"gaps","findings":[\
+                {"id":"F1","severity":"major","claim":"c1","evidence":"PLAN.md:1 `do it`","required_change":"r1"},\
+                {"id":"F2","severity":"minor","claim":"c2","evidence":"the plan","required_change":"r2"}]}}""";
+        var agree = """
+                {"status":"done","summary":"fine","verdict":{"verdict":"AGREE","summary":"ok","findings":[]}}""";
+        var s = script(turn("s1", "\"final\":" + QUESTION), turn("s1", "\"final\":" + revise), turn("s1", "\"final\":" + QUESTION),
+                turn("s1", "\"final\":{\"status\":\"failed\",\"summary\":\"gave up\"}"), turn("s1", "\"final\":" + agree));
+        var first = xr("plan", "--model", "fake:" + s, "--thinking", "low", "--project", project.toString(), "--plan", plan.toString(), "--ide", "off",
+                brief.toString());
+        assertEquals(10, first.exit(), msg(first));
+        var id = session().value();
+        var revised = xr("reply", id, "Q1=a");
+        assertEquals(3, revised.exit(), msg(revised));
+        assertTrue(revised.out().contains("F1 major: c1"), msg(revised));
+        assertEquals(2, xr("ask", id, "no dispositions").exit(), "a REVISE needs dispositions");
+        var dispositions = Files.writeString(home.resolve("d.md"), "## Dispositions\nF1: accepted - fixed\nF2: rejected - covered\n");
+        assertEquals(10, xr("ask", id, "@" + dispositions).exit());
+        assertEquals(1, xr("reply", id, "Q1=b").exit(), "turn 4 gives up");
+        // F1 and F2 were disposed after their verdict: the next ask needs no dispositions
+        var last = xr("ask", id, "carry on");
+        assertEquals(0, last.exit(), msg(last));
+        var h = history();
+        assertEquals(List.of("REVISE", "AGREE"), h.verdicts(ReviewId.of(id)).stream().map(Event.Verdict::label).toList());
+        assertEquals(1, h.events().stream().filter(e -> e instanceof Event.Dispositions).count());
+    }
+
+    @Test
+    void aSupervisorKilledBeforeTheFinalAnswerIsLostAndResumes() throws Exception {
+        var s = script(turn("s1", "\"delay\":300,\"die\":\"supervisor-before-final\""), turn("s1", "\"final\":" + DONE));
+        var lost = run(impl(s));
+        assertEquals(12, lost.exit(), msg(lost));
+        var id = session();
+        assertEquals("lost", latest().stateKey());
+        var listed = xr("recover");
+        assertTrue(listed.out().contains(id + ":1  lost       xr recover --resume " + id), msg(listed));
+        var resumed = xr("recover", "--resume", id.value());
+        assertEquals(0, resumed.exit(), msg(resumed));
+        var t2 = history().find(id).latest();
+        assertEquals(new TurnNo(2), t2.n());
+        assertEquals("done", t2.stateKey());
+        assertEquals("Resume working from where you stopped.", Files.readString(history().find(id).runDir().resolve("turn-2-message.md")));
+    }
+
+    @Test
+    void aSupervisorKilledAfterAZeroHarnessExitIsFinishedAsDone() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE));
+        var lost = run(Map.of("XR_TEST_HALT_AT", "after-harness-exit"), impl(s));
+        assertEquals(12, lost.exit(), msg(lost));
+        var finished = xr("recover", "--finish", session().value());
+        assertEquals(0, finished.exit(), msg(finished));
+        var t = latest();
+        assertEquals("done", t.stateKey());
+        assertTrue(t.end().orElseThrow().recovered());
+        assertTrue(t.progress().lost().isPresent());
+    }
+
+    @Test
+    void aStallExits13WhenWaitingForAttention() throws Exception {
+        var s = script(turn("s1", "\"silence\":60000,\"final\":" + DONE));
+        var receipt = run(impl(s, "--detach", "--json"));
+        assertEquals(0, receipt.exit(), msg(receipt));
+        var id = session().value();
+        assertTrue(receipt.out().contains("\"next\":\"xr wait " + id + ":1\""), msg(receipt));
+        var stalled = xr("wait", id, "--stall", "2s", "--json");
+        assertEquals(13, stalled.exit(), msg(stalled));
+        assertTrue(stalled.out().contains("\"state\":\"stalled\""), msg(stalled));
+        assertEquals(12, xr("cancel", id).exit());
+    }
+
+    @Test
+    void maxTimeExits124() throws Exception {
+        var s = script(turn("s1", "\"silence\":60000,\"final\":" + DONE));
+        var killed = run(impl(s, "--max-time", "2s"));
+        assertEquals(124, killed.exit(), msg(killed));
+        assertEquals(TurnStatus.TIMEOUT, latest().end().orElseThrow().status());
+    }
+
+    @Test
+    void anInterruptedFirstTurnWithNoSessionIdCannotResume() throws Exception {
+        var s = script(turn(null, "\"delay\":300,\"die\":\"supervisor-before-final\""));
+        assertEquals(12, run(impl(s)).exit());
+        var refused = xr("recover", "--resume", session().value());
+        assertEquals(2, refused.exit(), msg(refused));
+        assertTrue(refused.err().contains("relaunch the brief as a new session"), msg(refused));
+        assertTrue(refused.err().contains("turn-1-message.md"), msg(refused));
+    }
+
+    @Test
+    void aLauncherKilledAfterTheLaunchLineLeavesALostTurnThatRecoverRelaunches() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE), turn("s2", "\"final\":" + DONE));
+        var halted = run(Map.of("XR_TEST_HALT_AT", "after-launch"), impl(s));
+        assertEquals(137, halted.exit(), msg(halted));
+        var id = session().value();
+        assertEquals("launched", latest().stateKey());
+        assertEquals(12, xr("wait", id).exit(), "no unit: lost");
+        var byHand = xr("run-turn", id, "1");
+        assertEquals(2, byHand.exit(), msg(byHand));
+        assertTrue(latest().progress().start().isEmpty(), "run-turn ran nothing");
+        var resumed = xr("recover", "--resume", id);
+        assertEquals(0, resumed.exit(), msg(resumed));
+        var r = history().find(ReviewId.of(id));
+        assertEquals(new TurnNo(2), r.latest().n());
+        assertEquals("done", r.latest().stateKey());
+        assertEquals(Files.readString(r.runDir().resolve("turn-1-message.md")), Files.readString(r.runDir().resolve("turn-2-message.md")));
+    }
+
+    @Test
+    void leftoversOfALauncherKilledBeforeTheLaunchLineAreReplaced() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE), turn("s1", "\"final\":" + DONE));
+        assertEquals(0, run(impl(s)).exit());
+        var id = session().value();
+        var run = history().find(ReviewId.of(id)).runDir();
+        assertEquals(137, xr(Map.of("XR_TEST_HALT_AT", "after-spec"), "ask", id, "first").exit());
+        assertTrue(Files.exists(run.resolve("turn-2-spec.json")));
+        assertEquals(137, xr(Map.of("XR_TEST_HALT_AT", "after-message"), "ask", id, "second").exit());
+        assertEquals("second", Files.readString(run.resolve("turn-2-message.md")));
+        assertEquals(1, history().find(ReviewId.of(id)).turns().size(), "no launch yet");
+        var third = xr("ask", id, "third");
+        assertEquals(0, third.exit(), msg(third));
+        var t2 = history().find(ReviewId.of(id)).latest();
+        assertEquals(new TurnNo(2), t2.n(), "the retry reuses the turn number");
+        assertEquals("third", Files.readString(run.resolve("turn-2-message.md")));
+        assertEquals(Chore.sha256(Files.readAllBytes(run.resolve("turn-2-spec.json"))), t2.launch().orElseThrow().specSha256());
+    }
+
+    @Test
+    void aDoneEnvelopeWithANonZeroExitFailsAndRecoverFinishAgrees() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE + ",\"exit\":3"));
+        var failed = run(impl(s));
+        assertEquals(1, failed.exit(), msg(failed));
+        assertEquals(TurnStatus.FAILED, latest().end().orElseThrow().status());
+        assertEquals(3, latest().end().orElseThrow().exit());
+
+        var lost = run(Map.of("XR_TEST_HALT_AT", "before-end"), impl(s));
+        assertEquals(12, lost.exit(), msg(lost));
+        assertTrue(latest().progress().harnessExit().isPresent());
+        var finished = xr("recover", "--finish", session().value());
+        assertEquals(1, finished.exit(), msg(finished));
+        assertEquals(TurnStatus.FAILED, latest().end().orElseThrow().status());
+    }
+
+    @Test
+    void recoverFinishRefusesATurnWithNoHarnessExit() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE + ",\"die\":\"supervisor-after-final\""));
+        assertEquals(12, run(impl(s)).exit());
+        var refused = xr("recover", "--finish", session().value());
+        assertEquals(2, refused.exit(), msg(refused));
+        assertTrue(refused.err().contains("has no harness-exit"), msg(refused));
+    }
+
+    @Test
+    void cancelStopsTheTurnAndFreesItsSlot() throws Exception {
+        var s = script(turn("s1", "\"silence\":60000,\"final\":" + DONE));
+        assertEquals(0, run(impl(s, "--detach")).exit());
+        var id = session();
+        until("the turn started", h -> h.find(id).latest().progress().start().isPresent());
+        var refused = run(impl(s, "--detach"));
+        assertEquals(2, refused.exit(), "the slot is taken");
+        var cancelled = xr("cancel", id.value());
+        assertEquals(12, cancelled.exit(), msg(cancelled));
+        assertEquals("cancelled", history().find(id).latest().stateKey());
+        assertEquals(2, xr("cancel", id.value()).exit(), "already terminal");
+        var next = run(impl(s, "--detach"));
+        assertEquals(0, next.exit(), msg(next));
+        assertEquals(12, xr("cancel", session().value()).exit());
+    }
+
+    @Test
+    void aCancelRacingANormalEndLeavesTheEnd() throws Exception {
+        var s = script(turn("s1", "\"delay\":1500,\"final\":" + DONE));
+        assertEquals(0, run(impl(s, "--detach")).exit());
+        var id = session();
+        until("the turn started", h -> h.find(id).latest().progress().start().isPresent());
+        // the cancel is recorded, but the stop never reaches the unit before the supervisor's end
+        log().transaction(tx -> {
+            tx.append(new Event.Cancel(id, TurnNo.FIRST, Instant.now()));
+            return null;
+        });
+        assertEquals(0, xr("wait", id.value(), "--for", "end").exit());
+        var t = history().find(id).latest();
+        assertEquals("done", t.stateKey());
+        assertTrue(t.progress().cancel().isPresent());
+    }
+
+    /// A chore in the fake harness whose acceptance command is `acceptance`, in a fresh git repository.
+    List<String> chore(Path script, String acceptance, String... more) throws Exception {
+        for (var cmd : List.of(List.of("git", "init", "-q"), List.of("git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"))) {
+            assertEquals(0, new ProcessBuilder(cmd).directory(project.toFile()).inheritIO().start().waitFor());
+        }
+        Files.writeString(brief, "# a chore\n\n## Files\n\n- out.txt\n\n## Acceptance\n\n```sh\n" + acceptance + "\n```\n");
+        var args = new ArrayList<>(List.of("chore", "--model", "fake:" + script, "--project", project.toString()));
+        args.addAll(List.of(more));
+        args.add(brief.toString());
+        return args;
+    }
+
+    @Test
+    void aCancelDuringPostProcessingKeepsTheHarnessExit() throws Exception {
+        var s = script(turn("s1", "\"write\":{\"out.txt\":\"x\"},\"final\":" + DONE));
+        assertEquals(0, run(chore(s, "sleep 30", "--detach")).exit());
+        var id = session();
+        until("the harness exited", h -> h.find(id).latest().progress().harnessExit().isPresent());
+        var cancelled = xr("cancel", id.value());
+        assertEquals(12, cancelled.exit(), msg(cancelled));
+        var t = history().find(id).latest();
+        assertEquals("cancelled", t.stateKey());
+        assertTrue(t.progress().harnessExit().isPresent());
+    }
+
+    @Test
+    void aCancelRecordedBeforeTheHarnessExitKeepsBothAndCannotBeFinished() throws Exception {
+        var s = script(turn("s1", "\"delay\":2000,\"final\":" + DONE));
+        assertEquals(0, run(Map.of("XR_TEST_HALT_AT", "before-end"), impl(s, "--detach")).exit());
+        var id = session();
+        until("the turn started", h -> h.find(id).latest().progress().start().isPresent());
+        log().transaction(tx -> {
+            tx.append(new Event.Cancel(id, TurnNo.FIRST, Instant.now()));
+            return null;
+        });
+        assertEquals(12, xr("wait", id.value()).exit());
+        var h = history();
+        var t = h.find(id).latest();
+        assertEquals("cancelled", t.stateKey());
+        var order = h.events().stream().filter(e -> e.id().equals(id) && (e instanceof Event.Cancel || e instanceof Event.HarnessExit))
+                .map(e -> e.getClass().getSimpleName()).toList();
+        assertEquals(List.of("Cancel", "HarnessExit"), order);
+        var refused = xr("recover", "--finish", id.value());
+        assertEquals(2, refused.exit(), msg(refused));
+        assertTrue(refused.err().contains("was cancelled"), msg(refused));
+    }
+
+    @Test
+    void aChoreEndingAtItsTimeLimitStillGetsItsVerdictAfterALongAcceptance() throws Exception {
+        var s = script(turn("s1", "\"delay\":2000,\"write\":{\"out.txt\":\"x\"},\"final\":" + DONE));
+        // the acceptance command outlasts the scaled 1 s parsing margin; it has its own budget
+        var done = run(Map.of("XR_PARSE_BUDGET_S", "1", "XR_ACCEPTANCE_TIMEOUT_S", "20"), chore(s, "sleep 3 && test -f out.txt", "--max-time", "3s"));
+        assertEquals(0, done.exit(), msg(done));
+        assertTrue(done.out().contains("verify: PASSED"), msg(done));
+        assertEquals(TurnStatus.DONE, latest().end().orElseThrow().status());
+    }
+
+    @Test
+    void dryRunPrintsBothCommandsAndStartsNothing() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE));
+        var dry = run(Map.of("XR_DRY_RUN", "1"), impl(s));
+        assertEquals(0, dry.exit(), msg(dry));
+        assertTrue(dry.out().startsWith("systemd-run: --user --unit=" + unitPrefix + "-"), msg(dry));
+        assertTrue(dry.out().contains("argv: xr.harness.FakeWorker"), msg(dry));
+        assertFalse(Files.exists(home.resolve("state/xr/reviews.jsonl")) && !history().events().isEmpty());
+    }
+}

@@ -74,7 +74,7 @@ public final class Commands {
                            an implementation session: may edit the project, never commits; a claude impl brief needs
                            a "## Build" section with the build and test command. --access full (kept for every later turn):
                            may run any command, commit and merge into the current branch, never push, switch branches or rewrite
-                           history (codex: danger-full-access; claude: all Bash, commit and merge allowed, push/reset/rebase/branch denied best-effort;
+                           history (codex: danger-full-access; claude: all Bash, commit and merge allowed, push/reset/rebase/branch denied by exact prefix only, so git -C . push escapes;
                            omp, zcode: full tool set as before; the nudge is what forbids these). No --ide strict with it, no ## Build needed
                   xr plan --model [omp:<provider/id> | codex:<id> | claude:<alias> | zcode:<provider/id>] --thinking <level> --project <abs dir>
                            --plan <abs path of the plan file> [--title <t>] [--add-dir <abs dir>[,...]]

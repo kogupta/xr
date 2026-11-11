@@ -77,15 +77,14 @@ class AccessTest {
         assertTrue(allow.contains("Bash"), allow.toString());
         assertFalse(deny.contains("Bash(git commit:*)"), deny.toString());
         for (var kept : List.of("Bash(git push:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git checkout:*)", "Bash(git rebase:*)",
-                "Bash(git switch:*)", "Bash(git branch:*)", "Bash(git pull:*)", "Bash(git remote:*)", "Bash(git tag:*)", "Bash(git * --amend*)")) {
+                "Bash(git switch:*)", "Bash(git branch:*)", "Bash(git pull:*)", "Bash(git remote:*)", "Bash(git tag:*)", "Bash(git commit --amend:*)")) {
             assertTrue(deny.contains(kept), kept);
         }
-        // the same subcommands after global options (git -C <dir> reset, git -c <k=v> push)
-        for (var sub : List.of("push", "reset", "rebase", "switch", "checkout", "stash", "restore", "apply", "branch", "pull", "remote", "tag")) {
-            assertTrue(deny.contains("Bash(git -* " + sub + "*)"), sub);
-        }
+        // exact prefixes only: a glob before the subcommand would deny commits whose message names it
+        assertTrue(deny.stream().noneMatch(d -> d.startsWith("Bash(git -")), deny.toString());
+        assertTrue(deny.stream().filter(d -> !d.equals("Bash(git * --output*)")).noneMatch(d -> d.startsWith("Bash(git *")), deny.toString());
         // a lane commits and merges its base into the current branch
-        assertTrue(deny.stream().noneMatch(d -> d.contains("merge") || d.startsWith("Bash(git commit")), deny.toString());
+        assertTrue(deny.stream().noneMatch(d -> d.contains("merge") || d.equals("Bash(git commit:*)")), deny.toString());
         assertEquals("acceptEdits", full.get(full.indexOf("--permission-mode") + 1));
         assertEquals("Read,Grep,Glob,Bash,Edit,Write,NotebookEdit", full.get(full.indexOf("--tools") + 1));
         // an edit impl still needs the brief's build command

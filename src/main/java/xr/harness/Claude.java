@@ -33,11 +33,9 @@ public record Claude() implements SessionHarness {
             "Bash(git -C * diff:*)", "Bash(git -C * log:*)", "Bash(git -C * show:*)", "Bash(git -C * status:*)", "Bash(git -C * blame:*)");
     static final List<String> GIT_WRITES = List.of("Bash(git * --output*)", "Bash(git commit:*)", "Bash(git push:*)",
             "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git restore:*)");
-    /// With `--access full` every Bash command is allowed, so the git writes that reach a remote, leave the branch or rewrite its history are denied by name, on top of [#GIT_WRITES] without `git commit`; `git commit` and `git merge` stay allowed. Deny rules match a command's prefix, so each subcommand is also denied after global options (`git -C <dir> reset`, `git -c <k=v> push`, `git --git-dir=<d> stash`), and `--amend` anywhere. A best-effort backstop: the nudge is what forbids these, and other command forms (aliases, scripts) escape the rules.
-    static final List<String> FULL_ACCESS_GIT_DENY = List.of("Bash(git * --amend*)", "Bash(git rebase:*)", "Bash(git switch:*)", "Bash(git branch:*)",
-            "Bash(git pull:*)", "Bash(git remote:*)", "Bash(git tag:*)",
-            "Bash(git -* push*)", "Bash(git -* reset*)", "Bash(git -* rebase*)", "Bash(git -* switch*)", "Bash(git -* checkout*)", "Bash(git -* stash*)",
-            "Bash(git -* restore*)", "Bash(git -* apply*)", "Bash(git -* branch*)", "Bash(git -* pull*)", "Bash(git -* remote*)", "Bash(git -* tag*)");
+    /// With `--access full` every Bash command is allowed, so the git writes that reach a remote, leave the branch or rewrite its history are denied by name, on top of [#GIT_WRITES] without `git commit`; `git commit` and `git merge` stay allowed. Exact prefixes only: a glob before the subcommand would also match commit messages, so forms with global options (`git -C . push`) or reordered flags escape these rules, and the nudge is the guard.
+    static final List<String> FULL_ACCESS_GIT_DENY = List.of("Bash(git commit --amend:*)", "Bash(git rebase:*)", "Bash(git switch:*)", "Bash(git branch:*)",
+            "Bash(git pull:*)", "Bash(git remote:*)", "Bash(git tag:*)");
     static final List<Effort> LEVELS = List.of(Effort.LOW, Effort.MEDIUM, Effort.HIGH, Effort.XHIGH, Effort.MAX);
 
     public String name() {

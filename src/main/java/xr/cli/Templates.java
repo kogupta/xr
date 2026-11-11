@@ -29,7 +29,7 @@ public final class Templates {
     }
 
     public static void print(Flags f) throws IOException {
-        var asked = f.positional().isEmpty() ? f.get("kind") : f.positional().stream().findFirst();
+        var asked = f.positional().isEmpty() ? f.get("kind").or(() -> f.get("plan").map(p -> "plan")) : f.positional().stream().findFirst();
         if (asked.filter(KINDS::contains).isPresent()) throw kindIsNotATemplate(asked.get());
         if (f.positional().size() != 1 || !NAMES.contains(f.positional().getFirst())) throw new UserError(USAGE);
         var name = f.positional().getFirst();

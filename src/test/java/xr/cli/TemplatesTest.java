@@ -76,8 +76,11 @@ class TemplatesTest {
             assertTrue(r.err().contains("xr template subagent --kind review"), r.err());
             assertTrue(r.err().contains("xr template handoff"), r.err());
         }
-        var plan = xr.run("template", "plan");
-        assertEquals(2, plan.exit(), plan.err());
-        assertTrue(plan.err().contains("--plan"), plan.err());
+        for (var args : List.of(List.of("template", "plan"), List.of("template", "--plan", home.resolve("PLAN.md").toString(), "--title", "t"))) {
+            var plan = xr.run(args.toArray(String[]::new));
+            assertEquals(2, plan.exit(), plan.err());
+            assertTrue(plan.err().contains("xr template subagent --kind plan --plan <abs file>"), plan.err());
+            assertTrue(plan.err().contains("xr template handoff"), plan.err());
+        }
     }
 }

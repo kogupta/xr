@@ -41,6 +41,7 @@ class NudgeTest {
         assertFalse(nudge.contains("{{"), nudge);
         assertTrue(nudge.contains("report.files_modified"), nudge);
         assertTrue(nudge.contains("Commit on the current branch only when the brief asks for commits"), nudge);
+        assertTrue(nudge.contains("merge another branch into the current branch only when the brief asks for that merge"), nudge);
         assertTrue(nudge.contains("Never push, create or switch branches, rebase, reset published history, stash, or open PRs or issues"), nudge);
         assertFalse(nudge.contains("Never commit"), nudge);
     }

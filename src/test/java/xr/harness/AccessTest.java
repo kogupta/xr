@@ -76,10 +76,16 @@ class AccessTest {
         var deny = after(full, "--disallowedTools");
         assertTrue(allow.contains("Bash"), allow.toString());
         assertFalse(deny.contains("Bash(git commit:*)"), deny.toString());
-        for (var kept : List.of("Bash(git push:*)", "Bash(git -C * push:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git checkout:*)",
-                "Bash(git rebase:*)", "Bash(git switch:*)", "Bash(git branch:*)", "Bash(git commit --amend:*)")) {
+        for (var kept : List.of("Bash(git push:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git checkout:*)", "Bash(git rebase:*)",
+                "Bash(git switch:*)", "Bash(git branch:*)", "Bash(git pull:*)", "Bash(git remote:*)", "Bash(git tag:*)", "Bash(git * --amend*)")) {
             assertTrue(deny.contains(kept), kept);
         }
+        // the same subcommands after global options (git -C <dir> reset, git -c <k=v> push)
+        for (var sub : List.of("push", "reset", "rebase", "switch", "checkout", "stash", "restore", "apply", "branch", "pull", "remote", "tag")) {
+            assertTrue(deny.contains("Bash(git -* " + sub + "*)"), sub);
+        }
+        // a lane commits and merges its base into the current branch
+        assertTrue(deny.stream().noneMatch(d -> d.contains("merge") || d.startsWith("Bash(git commit")), deny.toString());
         assertEquals("acceptEdits", full.get(full.indexOf("--permission-mode") + 1));
         assertEquals("Read,Grep,Glob,Bash,Edit,Write,NotebookEdit", full.get(full.indexOf("--tools") + 1));
         // an edit impl still needs the brief's build command

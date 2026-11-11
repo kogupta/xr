@@ -192,11 +192,13 @@ Codex gets the facade through `-c mcp_servers.idea-facade4j.*` overrides built f
 
 ## Impl access
 
-`xr impl --access edit|full` fixes what an implementation session may do; the session keeps it for every later `ask`, `reply` and `recover --resume` turn. `edit` (the default) is a session that edits files, runs the brief's build and never commits (`nudge-impl.md`). `full` is for long sessions in their own worktree that run builds, Docker and local servers and commit one commit per step: its instructions (`nudge-impl-full.md`) allow any build, test, Docker or local-server command the brief needs and commits on the current branch when the brief asks for them, and forbid pushing, creating or switching branches, rebasing, resetting published history, stashing and opening PRs or issues. Per harness, `full` means:
+`xr impl --access edit|full` fixes what an implementation session may do; the session keeps it for every later `ask`, `reply` and `recover --resume` turn. `edit` (the default) is a session that edits files, runs the brief's build and never commits (`nudge-impl.md`). `full` is for long sessions in their own worktree that run builds, Docker and local servers and commit one commit per step: its instructions (`nudge-impl-full.md`) allow any build, test, Docker or local-server command the brief needs, and commits on the current branch and merges of another branch into it when the brief asks for them, and forbid pushing, creating or switching branches, rebasing, resetting published history, stashing and opening PRs or issues. Per harness, `full` means:
 
 - codex runs with `-s danger-full-access` on the first turn and `-c sandbox_mode="danger-full-access"` on resumed turns, instead of `workspace-write`.
-- claude allows every Bash command (`--allowedTools Bash`) and no longer denies `git commit`; push, checkout, reset, stash, apply, restore, `git commit --amend`, rebase, switch, branch, merge, pull, remote and tag stay denied. The brief needs no `## Build` section.
+- claude allows every Bash command (`--allowedTools Bash`) and no longer denies `git commit`; `git commit` and `git merge` are allowed, and push, checkout, reset, stash, apply, restore, `--amend`, rebase, switch, branch, pull, remote and tag are denied, also after global options such as `git -C <dir>` or `git -c <k=v>`. The brief needs no `## Build` section.
 - omp and zcode already give an impl session their full tool set, bash included, so only the instructions change.
+
+For every harness, full access relies on the instructions to keep the session off the remote, on its branch and off published history. Claude's deny list is a best-effort backstop: its rules match command prefixes, and other command forms (aliases, scripts, a subcommand inside a shell pipeline) escape it.
 
 `--access full` with `--ide strict` is a usage error: strict takes the shell away from omp and leaves the facade as claude's only search, and full access is a shell that runs any command. `start`, `plan`, `chore`, `ask` and `committee` take no `--access` flag. Event logs written before `--access` existed read as `edit`.
 

@@ -42,6 +42,15 @@ class FrictionCliTest {
     }
 
     @Test
+    void bareXrPrintsUsageExits2AndRecordsNoFriction() throws Exception {
+        var xr = new XrProcess(home);
+        var r = xr.run();
+        assertEquals(2, r.exit(), r.err());
+        assertTrue((r.out() + r.err()).contains("usage:"), r.out() + r.err());
+        assertTrue(log(xr).read().occurrences().isEmpty());
+    }
+
+    @Test
     void aMalformedRecordedReportAndTheFailuresOfCommandsAboutItCarryTheSession() throws Exception {
         var xr = new XrProcess(home);
         var project = Files.createDirectories(home.resolve("proj"));

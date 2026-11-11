@@ -26,7 +26,6 @@ public final class Xr {
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
             usage();
-            Frictions.commandFailed(args, FrictionKind.USAGE_ERROR, Optional.empty(), "no command");
             System.exit(ExitCode.USAGE.code);
         }
         var rest = List.of(args).subList(1, args.length);

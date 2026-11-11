@@ -38,7 +38,7 @@ class PrecedenceTest {
     }
 
     TurnFile spec() {
-        return new TurnFile(Kind.Name.REVIEW, HarnessName.FAKE, Optional.empty(), Optional.of(Ide.OFF), "/script.json", Optional.empty(), Ide.Nav.NONE, run, "t", run,
+        return new TurnFile(Kind.Name.REVIEW, HarnessName.FAKE, Optional.empty(), Optional.of(Ide.OFF), Optional.empty(), "/script.json", Optional.empty(), Ide.Nav.NONE, run, "t", run,
                 List.of(), Duration.ofMinutes(1), Duration.ofMinutes(1), run.resolve("turn-1-message.md"), List.of("x"), Optional.empty(), Optional.empty());
     }
 

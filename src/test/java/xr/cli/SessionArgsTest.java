@@ -105,6 +105,44 @@ class SessionArgsTest {
     }
 
     @Test
+    void implTakesAnAccess() {
+        var base = List.of("--model", "codex:gpt-6.1-sol", "--thinking", "high", "--project", project.toString());
+        var impl = Flags.parse(List.of(concat(base, "--access", "full", "--max-time", "8h", "b.md")), Commands.SESSION_FLAGS, "access");
+        var full = SessionArgs.Start.parse(impl, Kind.Name.IMPL);
+        assertEquals(new Kind.Impl(new Codex(), Ide.AUTO, Kind.Access.FULL), full.kind());
+        assertEquals(Duration.ofHours(8), full.maxTime(), "a lane's 8h is under the --max-time cap");
+        var plain = SessionArgs.Start.parse(Flags.parse(List.of(concat(base, "b.md")), Commands.SESSION_FLAGS, "access"), Kind.Name.IMPL);
+        assertEquals(Kind.Access.EDIT, ((Kind.Impl) plain.kind()).access(), "edit is the default");
+        assertThrows(UserError.class, () -> SessionArgs.Start.parse(Flags.parse(List.of(concat(base, "--access", "root", "b.md")), Commands.SESSION_FLAGS, "access"),
+                Kind.Name.IMPL));
+        var strict = assertThrows(UserError.class, () -> SessionArgs.Start.parse(Flags.parse(List.of("--model", "claude:opus", "--thinking", "high", "--project",
+                project.toString(), "--access", "full", "--ide", "strict", "b.md"), Commands.SESSION_FLAGS, "access"), Kind.Name.IMPL));
+        assertEquals("--access full needs the shell that --ide strict takes away; use --ide require", strict.getMessage());
+    }
+
+    @Test
+    void onlyImplTakesAccess(@TempDir Path home) throws Exception {
+        var xr = new XrProcess(home);
+        var brief = Files.writeString(home.resolve("b.md"), "brief");
+        var model = List.of("--model", "claude:opus", "--thinking", "high", "--project", project.toString(), "--access", "full");
+        for (var verb : List.of("start", "plan")) {
+            var r = xr.run(concat(List.of(verb), concat(model, brief.toString())));
+            assertEquals(2, r.exit(), verb + ": " + r.err());
+            assertTrue(r.err().contains("unknown flag --access"), r.err());
+        }
+        for (var args : List.of(List.of("chore", "--project", project.toString(), "--access", "full", brief.toString()),
+                List.of("ask", "r1", "msg", "--access", "full"),
+                List.of("committee", "--profiles", "a,b", "--project", project.toString(), "--access", "full", brief.toString()))) {
+            var r = xr.run(args.toArray(String[]::new));
+            assertEquals(2, r.exit(), args + ": " + r.err());
+            assertTrue(r.err().contains("unknown flag --access"), r.err());
+        }
+        var strict = xr.run(concat(List.of("impl"), concat(model, "--ide", "strict", brief.toString())));
+        assertEquals(2, strict.exit(), strict.err());
+        assertTrue(strict.err().contains("--access full needs the shell"), strict.err());
+    }
+
+    @Test
     void aPlanReadsItsPlanFileAndAddsItsDirectory(@TempDir Path elsewhere) throws IOException {
         var planFile = Files.writeString(elsewhere.resolve("PLAN.md"), "plan");
         var a = SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "high", "--project", project.toString(), "--plan", planFile.toString(),

@@ -54,7 +54,7 @@ public final class Record {
         if (name != Kind.Name.PLAN && f.get("plan").isPresent()) throw new UserError("--plan goes with --kind plan");
         var plan = name == Kind.Name.PLAN ? Optional.of(PlanSpec.parse(f)) : Optional.<PlanSpec>empty();
         var report = Args.readArg(f.positional().getFirst(), true);
-        var kind = Kind.agent(name, new CcSubagent(), Ide.OFF, plan);
+        var kind = Kind.agent(name, new CcSubagent(), Ide.OFF, plan, Kind.Access.EDIT);
         var title = f.get("title").orElse(Args.firstLine(report));
         var agent = f.get("agent").map(String::strip).filter(s -> !s.isEmpty());
         var planSha = plan.isPresent() ? Optional.of(Chore.sha256(Files.readAllBytes(plan.get().path()))) : Optional.<String>empty();

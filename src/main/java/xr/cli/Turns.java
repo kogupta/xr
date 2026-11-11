@@ -409,7 +409,7 @@ public final class Turns {
             case Kind.Chore c -> "xr chore --model " + c.harness().name() + ":" + review.model() + " --project " + review.project() + " " + review.runDir().resolve("brief.md");
             case Kind.Agent a -> "xr " + (a instanceof Kind.Plan ? "plan" : a instanceof Kind.Impl ? "impl" : "start") + " --model " + a.harness().name() + ":"
                     + review.model() + " --thinking " + spec.thinking().map(xr.model.Effort::key).orElse("<level>") + " --project " + review.project()
-                    + (a instanceof Kind.Plan p ? " --plan " + p.spec().path() : "") + " " + first;
+                    + (a instanceof Kind.Plan p ? " --plan " + p.spec().path() : "") + (a.fullAccess() ? " --access full" : "") + " " + first;
         };
     }
 

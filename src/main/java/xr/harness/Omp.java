@@ -14,7 +14,7 @@ import java.util.Map;
 
 import static xr.process.Processes.exec;
 
-/// omp in print mode with JSON events. Its IDE tools come from the project's .mcp.json; with `--ide strict` the turn runs without bash, grep and glob, so the facade is its only search.
+/// omp in print mode with JSON events. Its IDE tools come from the project's .mcp.json; with `--ide strict` the turn runs without bash, grep and glob, so the facade is its only search. An impl with `--access full` never runs strict ([xr.session.Kind.Impl] refuses it), so it keeps omp's full tool set.
 public record Omp() implements SessionHarness {
     public String name() {
         return "omp";

@@ -1,5 +1,6 @@
 package xr.session;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -20,7 +21,7 @@ class NudgeTest {
     void everyNudgeAsksForTheEnvelope(String name, @TempDir Path run) throws Exception {
         var kindName = Kind.Name.of(name).orElseThrow();
         Kind kind = kindName == Kind.Name.CHORE ? new Kind.Chore()
-                : Kind.agent(kindName, new Omp(), Ide.OFF, Optional.of(new PlanSpec(Path.of("/p/PLAN.md"))));
+                : Kind.agent(kindName, new Omp(), Ide.OFF, Optional.of(new PlanSpec(Path.of("/p/PLAN.md"))), Kind.Access.EDIT);
         Runner.writeRunConfig(run, Path.of("/repo"), kind, true);
         var nudge = Files.readString(run.resolve("nudge.md"));
         assertFalse(nudge.contains("{{"), nudge);
@@ -28,5 +29,19 @@ class NudgeTest {
         var verdictKind = kind.expect() == xr.envelope.Envelope.Expect.VERDICT;
         assertEquals(verdictKind, nudge.contains("`verdict` holds the verdict"), nudge);
         assertEquals(!verdictKind, nudge.contains("report.files_modified"), nudge);
+    }
+
+    @Test
+    void aFullAccessImplGetsItsOwnNudge(@TempDir Path run) throws Exception {
+        assertEquals("nudge-impl.md", new Kind.Impl(new Omp(), Ide.OFF).nudge());
+        var full = new Kind.Impl(new Omp(), Ide.OFF, Kind.Access.FULL);
+        assertEquals("nudge-impl-full.md", full.nudge());
+        Runner.writeRunConfig(run, Path.of("/repo"), full, false);
+        var nudge = Files.readString(run.resolve("nudge.md"));
+        assertFalse(nudge.contains("{{"), nudge);
+        assertTrue(nudge.contains("report.files_modified"), nudge);
+        assertTrue(nudge.contains("Commit on the current branch only when the brief asks for commits"), nudge);
+        assertTrue(nudge.contains("Never push, create or switch branches, rebase, reset published history, stash, or open PRs or issues"), nudge);
+        assertFalse(nudge.contains("Never commit"), nudge);
     }
 }

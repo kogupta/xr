@@ -16,8 +16,8 @@ import java.util.Optional;
 
 /// `runs/<id>/turn-<n>-spec.json`: everything `xr run-turn` needs to run a launched turn without a `start` event, written inside the launch transaction and referenced (with its sha-256) by the `launch` event. Once referenced it is never written again.
 ///
-/// `kind` with `harness`, `plan` and `ide` is the session kind as of this turn; `postBudget` is the post-processing budget (parsing and validation, plus a chore's acceptance timeout); `message` is the prompt file and `argv` the harness command; `planSha256` is the plan file's hash at launch, for the round's verdict.
-public record TurnFile(Kind.Name kind, HarnessName harness, Optional<Path> plan, Optional<Ide> ide, String model, Optional<Effort> thinking, Ide.Nav nav,
+/// `kind` with `harness`, `plan`, `ide` and `access` (present for a full-access impl only) is the session kind as of this turn; `postBudget` is the post-processing budget (parsing and validation, plus a chore's acceptance timeout); `message` is the prompt file and `argv` the harness command; `planSha256` is the plan file's hash at launch, for the round's verdict.
+public record TurnFile(Kind.Name kind, HarnessName harness, Optional<Path> plan, Optional<Ide> ide, Optional<Kind.Access> access, String model, Optional<Effort> thinking, Ide.Nav nav,
                        Path project, String title, Path runDir, List<Path> addDirs, Duration maxTime, Duration postBudget, Path message, List<String> argv,
                        Optional<String> planSha256, Optional<SessionId> harnessSession) {
     public TurnFile {
@@ -32,6 +32,7 @@ public record TurnFile(Kind.Name kind, HarnessName harness, Optional<Path> plan,
         m.put("harness", harness.key());
         plan.ifPresent(p -> m.put("plan", p.toString()));
         ide.ifPresent(i -> m.put("ide", i.key()));
+        access.ifPresent(a -> m.put("access", a.key()));
         m.put("model", model);
         thinking.ifPresent(t -> m.put("thinking", t.key()));
         m.put("nav", nav.name().toLowerCase(Locale.ROOT));
@@ -54,7 +55,7 @@ public record TurnFile(Kind.Name kind, HarnessName harness, Optional<Path> plan,
         ((Json.Arr) o.get("addDirs")).items().forEach(d -> dirs.add(Path.of(((Json.Str) d).value())));
         var argv = ((Json.Arr) o.get("argv")).items().stream().map(a -> ((Json.Str) a).value()).toList();
         return new TurnFile(Kind.Name.of(o.str("kind")).orElseThrow(), HarnessName.of(o.str("harness")).orElseThrow(),
-                Optional.ofNullable(o.str("plan")).map(Path::of), Optional.ofNullable(o.str("ide")).map(Ide::parse), o.str("model"),
+                Optional.ofNullable(o.str("plan")).map(Path::of), Optional.ofNullable(o.str("ide")).map(Ide::parse), Optional.ofNullable(o.str("access")).map(Kind.Access::parse), o.str("model"),
                 Optional.ofNullable(o.str("thinking")).map(Effort::parse), Ide.Nav.valueOf(o.str("nav").toUpperCase(Locale.ROOT)), Path.of(o.str("project")),
                 o.str("title"), Path.of(o.str("runDir")), dirs, Duration.ofSeconds((long) o.num("maxTimeS")), Duration.ofSeconds((long) o.num("postBudgetS")),
                 Path.of(o.str("message")), argv, Optional.ofNullable(o.str("planSha256")), Optional.ofNullable(o.str("harnessSession")).map(SessionId::new));
@@ -65,7 +66,7 @@ public record TurnFile(Kind.Name kind, HarnessName harness, Optional<Path> plan,
         var review = turn.review();
         var kind = review.kind();
         return new TurnFile(kind.name(), kind.harness().id(), kind instanceof Kind.Plan p ? Optional.of(p.spec().path()) : Optional.empty(),
-                kind instanceof Kind.Agent a ? Optional.of(a.ide()) : Optional.empty(), review.model(),
+                kind instanceof Kind.Agent a ? Optional.of(a.ide()) : Optional.empty(), kind.fullAccess() ? Optional.of(Kind.Access.FULL) : Optional.empty(), review.model(),
                 turn instanceof TurnSpec.Agent a ? Optional.of(a.thinking()) : Optional.empty(), turn instanceof TurnSpec.Agent a ? a.nav() : Ide.Nav.NONE,
                 review.project(), review.title(), review.runDir(), review.addDirs(), turn.maxTime(), postBudget, message, argv, planSha256, harnessSession);
     }

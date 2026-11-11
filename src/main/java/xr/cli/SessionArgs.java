@@ -18,7 +18,7 @@ import java.util.Optional;
 public final class SessionArgs {
     private SessionArgs() {}
 
-    /// `xr start`, `xr impl` and `xr plan`: the session kind (harness, ide mode and plan file), the model id, the thinking level, the project and the limits.
+    /// `xr start`, `xr impl` and `xr plan`: the session kind (harness, ide mode, impl access and plan file), the model id, the thinking level, the project and the limits.
     public record Start(Kind.Agent kind, String model, Effort thinking, Path project, List<Path> addDirs, Duration maxTime, Optional<String> title, String brief) {
         public Start {
             addDirs = List.copyOf(addDirs);
@@ -33,7 +33,8 @@ public final class SessionArgs {
             }
             var mode = Commands.requestedIde(f, Ide.AUTO);
             var plan = name == Kind.Name.PLAN ? Optional.of(PlanSpec.parse(f)) : Optional.<PlanSpec>empty();
-            var kind = Kind.agent(name, asked.harness(), mode, plan);
+            var access = f.get("access").map(Kind.Access::parse).orElse(Kind.Access.EDIT);
+            var kind = Kind.agent(name, asked.harness(), mode, plan, access);
             var addDirs = new ArrayList<>(f.get("add-dir").map(Args::addDirs).orElse(List.of()));
             // the reviewer must read the plan file, which often lives outside the project
             if (kind instanceof Kind.Plan p && !p.spec().path().startsWith(project) && !addDirs.contains(p.spec().path().getParent())) {

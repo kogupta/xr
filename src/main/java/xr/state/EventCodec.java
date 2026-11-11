@@ -230,6 +230,7 @@ public final class EventCodec {
         m.put("kind", o.kind().key());
         m.put("harness", o.kind().harness().name());
         if (o.kind() instanceof Kind.Plan p) m.put("plan", p.spec().path().toString());
+        if (o.kind().fullAccess()) m.put("access", Kind.Access.FULL.key());
     }
 
     private static Map<String, Object> idem(Event.Idem i) {
@@ -300,7 +301,7 @@ public final class EventCodec {
                 var h = harness.orElseThrow(() -> new IllegalArgumentException("the start of an agent session names no harness"));
                 if (!(h.harness() instanceof SessionHarness sh)) throw new IllegalArgumentException(h.key() + " runs chores, not " + name.key() + " sessions");
                 var mode = ide.orElse(Ide.AUTO);
-                kind = Kind.agent(name, sh, mode, optStr(o, "plan").map(p -> new PlanSpec(Path.of(p))));
+                kind = Kind.agent(name, sh, mode, optStr(o, "plan").map(p -> new PlanSpec(Path.of(p))), optStr(o, "access").map(EventCodec::access).orElse(Kind.Access.EDIT));
                 settings = new Event.TurnSettings.Agent(thinking.orElseThrow(() -> new IllegalArgumentException("an agent turn names no thinking level")), mode);
             }
             opening = Optional.of(new Event.Opening(kind, str(o, "model"), path(o, "project"), str(o, "title"), path(o, "runDir")));
@@ -312,6 +313,12 @@ public final class EventCodec {
             settings = new Event.TurnSettings.Chore();
         }
         return new Head(settings, opening);
+    }
+
+    /// Absent in edit sessions and in every event written before `--access` existed.
+    private static Kind.Access access(String key) {
+        return Arrays.stream(Kind.Access.values()).filter(a -> a.key().equals(key)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("unknown access '" + key + "'"));
     }
 
     private static Ide ide(String key) {

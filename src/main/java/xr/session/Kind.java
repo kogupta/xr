@@ -40,14 +40,38 @@ public sealed interface Kind {
         }
     }
 
-    /// May edit the project, never commits (nudge-impl.md).
-    record Impl(SessionHarness harness, Ide ide) implements Agent {
+    /// May edit the project; with [Access#EDIT] never commits (nudge-impl.md), with [Access#FULL] may also run any command and commit on the current branch (nudge-impl-full.md).
+    record Impl(SessionHarness harness, Ide ide, Access access) implements Agent {
         public Impl {
             check(harness, ide);
+            java.util.Objects.requireNonNull(access, "access");
+            // strict takes the shell away (omp) or leaves the facade as the only search (claude); full access is a shell with every command
+            if (access == Access.FULL && ide == Ide.STRICT) throw new UserError("--access full needs the shell that --ide strict takes away; use --ide require");
+        }
+
+        public Impl(SessionHarness harness, Ide ide) {
+            this(harness, ide, Access.EDIT);
         }
 
         public Agent withIde(Ide mode) {
-            return new Impl(harness, mode);
+            return new Impl(harness, mode, access);
+        }
+    }
+
+    /// `xr impl --access edit|full`: edit (the default) changes files and runs the brief's build; full also runs any command (builds, Docker, local servers) and commits on the current branch. Stored in the session's opening event only when full.
+    enum Access {
+        EDIT, FULL;
+
+        public static Access parse(String value) {
+            return switch (value) {
+                case "edit" -> EDIT;
+                case "full" -> FULL;
+                default -> throw new UserError("unknown --access '" + value + "'; valid: edit, full");
+            };
+        }
+
+        public String key() {
+            return name().toLowerCase(java.util.Locale.ROOT);
         }
     }
 
@@ -101,11 +125,12 @@ public sealed interface Kind {
         return name().key();
     }
 
-    /// The agent kind of this name. A chore is not an agent kind, and a plan needs its plan file.
-    static Agent agent(Name name, SessionHarness harness, Ide ide, java.util.Optional<PlanSpec> plan) {
+    /// The agent kind of this name. A chore is not an agent kind, a plan needs its plan file, and only an impl session takes full access.
+    static Agent agent(Name name, SessionHarness harness, Ide ide, java.util.Optional<PlanSpec> plan, Access access) {
+        if (access == Access.FULL && name != Name.IMPL) throw new IllegalArgumentException("a " + name.key() + " session has no full access");
         return switch (name) {
             case REVIEW -> new Review(harness, ide);
-            case IMPL -> new Impl(harness, ide);
+            case IMPL -> new Impl(harness, ide, access);
             case PLAN -> new Plan(harness, ide, plan.orElseThrow(() -> new IllegalArgumentException("a plan session needs its plan file")));
             case CHORE -> throw new IllegalArgumentException("a chore is not an agent session");
         };
@@ -130,7 +155,10 @@ public sealed interface Kind {
     default String nudge() {
         return switch (this) {
             case Review r -> "nudge.md";
-            case Impl i -> "nudge-impl.md";
+            case Impl i -> switch (i.access()) {
+                case EDIT -> "nudge-impl.md";
+                case FULL -> "nudge-impl-full.md";
+            };
             case Plan p -> "nudge-plan.md";
             case Chore c -> "nudge-chore.md";
         };
@@ -149,5 +177,10 @@ public sealed interface Kind {
     /// Whether the session may change files in the project.
     default boolean edits() {
         return this instanceof Impl || this instanceof Chore;
+    }
+
+    /// Whether the session is an impl session with `--access full`.
+    default boolean fullAccess() {
+        return this instanceof Impl i && i.access() == Access.FULL;
     }
 }

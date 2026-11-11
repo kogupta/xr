@@ -58,6 +58,25 @@ class EventCodecTest {
     }
 
     @Test
+    void implAccessRoundTripsAndAnOldImplReadsAsEdit() {
+        var full = first(new Kind.Impl(new Codex(), Ide.AUTO, Kind.Access.FULL), new Event.TurnSettings.Agent(Effort.HIGH, Ide.AUTO));
+        roundTrips(full);
+        assertTrue(EventCodec.render(full).contains("\"access\":\"full\""), EventCodec.render(full));
+        var edit = first(new Kind.Impl(new Codex(), Ide.AUTO), new Event.TurnSettings.Agent(Effort.HIGH, Ide.AUTO));
+        roundTrips(edit);
+        assertFalse(EventCodec.render(edit).contains("access"), "an edit session writes the event it wrote before --access");
+        var old = (Event.Start) EventCodec.parse("""
+                {"ev":"start","id":"r1","turn":1,"ts":"2026-10-01T10:00:00Z","pid":1,"log":"/l","thinking":"high","ide":"auto","model":"m","project":"/p",\
+                "title":"t","runDir":"/r","kind":"impl","harness":"claude"}""");
+        assertEquals(new Kind.Impl(new Claude(), Ide.AUTO, Kind.Access.EDIT), old.opening().orElseThrow().kind());
+        for (var bad : List.of("\"kind\":\"review\",\"access\":\"full\"", "\"kind\":\"impl\",\"access\":\"root\"")) {
+            assertThrows(IllegalArgumentException.class, () -> EventCodec.parse("""
+                    {"ev":"start","id":"r1","turn":1,"ts":"2026-10-01T10:00:00Z","pid":1,"log":"/l","thinking":"high","ide":"auto","model":"m","project":"/p",\
+                    "title":"t","runDir":"/r","harness":"claude",""" + bad + "}"), bad);
+        }
+    }
+
+    @Test
     void readsTheOldShapes() {
         // addDirs as a string, no ide (auto), the dropped loop fields, no pidStart
         var e = (Event.Start) EventCodec.parse("""

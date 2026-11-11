@@ -36,7 +36,7 @@ public final class Xr {
                 case "preflight" -> preflight(Flags.parse(rest, "project"));
                 case "facade" -> System.exit(facade(Flags.parse(rest, "project")));
                 case "start" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.REVIEW));
-                case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.IMPL));
+                case "impl" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "access"), Kind.Name.IMPL));
                 case "plan" -> System.exit(start(Flags.parse(rest, SESSION_FLAGS, "plan"), Kind.Name.PLAN));
                 case "chore" -> System.exit(chore(Flags.parse(rest, "model", "profile", "project", "title", "max-time", "detach", "json", "idem")));
                 case "committee" -> System.exit(Committee.run(Flags.parse(rest, "profiles", "project", "plan", "title", "add-dir", "max-time", "ide")));

@@ -54,6 +54,17 @@ class HistoryTest {
     }
 
     @Test
+    void laterTurnsKeepTheImplAccess() {
+        var start = """
+                {"ev":"start","id":"r1","turn":1,"ts":"2026-10-01T10:00:00Z","pid":999999999,"log":"/l1","thinking":"medium","ide":"auto","addDirs":[],\
+                "model":"gpt-6.1-sol","project":"/p","title":"lane","runDir":"/r1","kind":"impl","harness":"codex","access":"full"}""";
+        var h = History.read(List.of(start, END_1, START_2, END_2));
+        assertEquals(List.of(), h.skipped());
+        // turn 2 changes the ide mode; the access stays the session's
+        assertEquals(new Kind.Impl(new xr.harness.Codex(), Ide.OFF, Kind.Access.FULL), h.find(Optional.of("r1")).kind());
+    }
+
+    @Test
     void verdictsAndTheirTimes() {
         var h = History.read(List.of(START_1, END_1, VERDICT_1, START_2, MALFORMED_2, END_2));
         var id = ReviewId.of("r1");

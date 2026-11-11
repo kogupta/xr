@@ -70,9 +70,12 @@ public final class Commands {
                                                      strict: require, and no built-in search (omp: no bash, grep, glob;
                                                      claude: no Grep, Glob). zcode takes no ide yet: require/strict refuse,
                                                      auto runs without. codex takes no strict: its shell reads files
-                  xr impl  (same flags as start; --max-time defaults to 90m)
+                  xr impl  (same flags as start; --max-time defaults to 90m) [--access edit|full]
                            an implementation session: may edit the project, never commits; a claude impl brief needs
-                           a "## Build" section with the build and test command
+                           a "## Build" section with the build and test command. --access full (kept for every later turn):
+                           may run any command and commit on the current branch, never push, switch branches or rewrite
+                           history (codex: danger-full-access; claude: all Bash, commit allowed, push/rebase/branch denied;
+                           omp, zcode: full tool set as before). No --ide strict with it, no ## Build needed
                   xr plan --model [omp:<provider/id> | codex:<id> | claude:<alias> | zcode:<provider/id>] --thinking <level> --project <abs dir>
                            --plan <abs path of the plan file> [--title <t>] [--add-dir <abs dir>[,...]]
                            [--max-time 45m] [--ide auto|require|strict|off] <brief.md | ->
@@ -159,7 +162,7 @@ public final class Commands {
         if (harness instanceof Zcode) Zcode.checkZcodeFlags();
         var resolved = harness.resolve(args.model(), args.thinking());
         var nav = nav(kind, args.project());
-        if (harness instanceof Claude && kind instanceof Kind.Impl) Claude.build(brief); // refuses before any model turn
+        if (harness instanceof Claude && kind instanceof Kind.Impl && !kind.fullAccess()) Claude.build(brief); // refuses before any model turn
         return Turns.launch(new Launcher.Request(Optional.empty(), harness.id(), idem, false, h -> {
             var runDir = newRunDir(Reviews.STATE);
             Files.writeString(runDir.resolve("brief.md"), brief);

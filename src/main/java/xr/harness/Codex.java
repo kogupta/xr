@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 import static xr.cli.Env.HOME;
 import static xr.ide.IntelliJ.facadeConfig;
 
-/// codex exec in JSON mode: read-only for reviews and plans, workspace-write for impl. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. IDE tools come from `-c mcp_servers` overrides, since codex runs with --ignore-user-config; codex has no `--ide strict`, because its shell is the only way it reads files.
+/// codex exec in JSON mode: read-only for reviews and plans, workspace-write for impl, danger-full-access for impl with `--access full`. The nudge leads the first prompt, as it does for agy; resumed turns go to the same thread by id. IDE tools come from `-c mcp_servers` overrides, since codex runs with --ignore-user-config; codex has no `--ide strict`, because its shell is the only way it reads files.
 public record Codex() implements SessionHarness {
     public String name() {
         return "codex";
@@ -49,7 +49,7 @@ public record Codex() implements SessionHarness {
     public List<String> command(TurnSpec.Agent turn) throws IOException {
         var review = turn.review();
         var runDir = turn.runDir();
-        var sandbox = turn.kind().edits() ? "workspace-write" : "read-only";
+        var sandbox = turn.kind().fullAccess() ? "danger-full-access" : turn.kind().edits() ? "workspace-write" : "read-only";
         var last = runDir.resolve("turn-" + turn.n() + "-last.md").toString();
         var config = new ArrayList<>(List.of("-c", "model_reasoning_effort=\"" + turn.thinking().key() + "\""));
         if (turn.nav().ide()) config.addAll(facade(review.project(), turn.kind().edits()));

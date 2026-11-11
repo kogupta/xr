@@ -8,7 +8,7 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 
 - `xr models --harness omp|codex|claude|zcode`: list models and thinking levels before choosing them.
 - `xr start --model <harness:model> --thinking <level> --project <abs dir> <brief.md>`: start a code review.
-- `xr impl`: the same session flags, with editing allowed and commits forbidden by the session instructions.
+- `xr impl [--access edit|full]`: the same session flags, with editing allowed. With `--access edit` (the default) the session instructions forbid commits; with `--access full` the session may run any command and commit on the current branch (below).
 - `xr plan`: review a plan with structured verdicts and finding dispositions (below).
 - `xr chore --project <abs git dir> <brief.md>`: run an agy chore; the brief must declare `## Files` and a fenced shell command under `## Acceptance`. xr checks changed-file scope, unchanged HEAD/branch and acceptance after every turn that ends done.
 - `xr ask <id> <message | @file>`: continue a session whose latest turn is terminal.
@@ -189,6 +189,16 @@ Evidence cites `path:line` and quotes the code there. When xr records a verdict,
 `--ide auto|require|strict|off` controls the IntelliJ facade (`idea-facade4j`) for `start`, `impl`, `plan` and `ask`. The project needs a `.mcp.json` that registers the facade. With `auto` (the default), xr wires the facade when that file exists and IntelliJ answers. With `require`, xr refuses to start without it. With `strict`, xr also takes the shell search tools away: omp gets `--tools=read` (or `read,edit,write` for impl), and claude loses Grep and Glob and keeps only the allowed Bash rules. Use `strict` for a model that keeps using grep and sed when the facade is there. Codex always keeps its shell, so `--ide strict` on codex is a usage error.
 
 Codex gets the facade through `-c mcp_servers.idea-facade4j.*` overrides built from the project's `.mcp.json`, with the read-only facade tools for a review and the edit tools added for impl. Chores never get the facade.
+
+## Impl access
+
+`xr impl --access edit|full` fixes what an implementation session may do; the session keeps it for every later `ask`, `reply` and `recover --resume` turn. `edit` (the default) is a session that edits files, runs the brief's build and never commits (`nudge-impl.md`). `full` is for long sessions in their own worktree that run builds, Docker and local servers and commit one commit per step: its instructions (`nudge-impl-full.md`) allow any build, test, Docker or local-server command the brief needs and commits on the current branch when the brief asks for them, and forbid pushing, creating or switching branches, rebasing, resetting published history, stashing and opening PRs or issues. Per harness, `full` means:
+
+- codex runs with `-s danger-full-access` on the first turn and `-c sandbox_mode="danger-full-access"` on resumed turns, instead of `workspace-write`.
+- claude allows every Bash command (`--allowedTools Bash`) and no longer denies `git commit`; push, checkout, reset, stash, apply, restore, `git commit --amend`, rebase, switch, branch, merge, pull, remote and tag stay denied. The brief needs no `## Build` section.
+- omp and zcode already give an impl session their full tool set, bash included, so only the instructions change.
+
+`--access full` with `--ide strict` is a usage error: strict takes the shell away from omp and leaves the facade as claude's only search, and full access is a shell that runs any command. `start`, `plan`, `chore`, `ask` and `committee` take no `--access` flag. Event logs written before `--access` existed read as `edit`.
 
 ## Dry run
 

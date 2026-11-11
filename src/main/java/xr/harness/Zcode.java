@@ -74,7 +74,8 @@ public record Zcode() implements SessionHarness {
                 : turn.message();
         var cmd = new ArrayList<>(List.of(node(), runtime().toString(), "--prompt", prompt, "--json"));
         // No pattern-level tool permissions: a review loses Edit and Write (Bash stays for
-        // read-only git, the nudge forbids the rest), an impl keeps everything.
+        // read-only git, the nudge forbids the rest), an impl keeps everything, so
+        // `--access full` changes only the nudge.
         if (!turn.kind().edits()) {
             cmd.addAll(List.of("--disallowed-tools", "Edit,Write"));
         }

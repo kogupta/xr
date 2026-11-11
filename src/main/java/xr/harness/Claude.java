@@ -24,7 +24,7 @@ import java.util.stream.Stream;
 
 import static xr.ide.IntelliJ.facadeConfig;
 
-/// claude -p in stream-json. Every turn carries the same settings: hooks, plugins and the output style are off, and only the project's settings load. A review reads the repo and runs read-only git; impl may edit and runs the brief's `## Build` command. Deny rules win over the project's allow rules, so git writes and file edits stay blocked.
+/// claude -p in stream-json. Every turn carries the same settings: hooks, plugins and the output style are off, and only the project's settings load. A review reads the repo and runs read-only git; impl may edit and runs the brief's `## Build` command; impl with `--access full` runs any Bash command and may commit. Deny rules win over the project's allow rules, so git writes and file edits stay blocked.
 public record Claude() implements SessionHarness {
     static final List<String> READ_ONLY_GIT = List.of("Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
             "Bash(git status:*)", "Bash(git blame:*)");
@@ -33,6 +33,9 @@ public record Claude() implements SessionHarness {
             "Bash(git -C * diff:*)", "Bash(git -C * log:*)", "Bash(git -C * show:*)", "Bash(git -C * status:*)", "Bash(git -C * blame:*)");
     static final List<String> GIT_WRITES = List.of("Bash(git * --output*)", "Bash(git commit:*)", "Bash(git push:*)",
             "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)", "Bash(git apply:*)", "Bash(git restore:*)");
+    /// With `--access full` every Bash command is allowed, so the git writes that reach a remote, leave the branch or rewrite its history are denied by name, on top of [#GIT_WRITES] without `git commit`.
+    static final List<String> FULL_ACCESS_GIT_DENY = List.of("Bash(git commit --amend:*)", "Bash(git -C * push:*)", "Bash(git rebase:*)",
+            "Bash(git switch:*)", "Bash(git branch:*)", "Bash(git merge:*)", "Bash(git pull:*)", "Bash(git remote:*)", "Bash(git tag:*)");
     static final List<Effort> LEVELS = List.of(Effort.LOW, Effort.MEDIUM, Effort.HIGH, Effort.XHIGH, Effort.MAX);
 
     public String name() {
@@ -53,7 +56,12 @@ public record Claude() implements SessionHarness {
         var allow = new ArrayList<>(READ_ONLY_GIT);
         allow.addAll(READ_ONLY_EXTRA);
         var deny = new ArrayList<>(GIT_WRITES);
-        if (impl) {
+        if (turn.kind().fullAccess()) {
+            tools.addAll(List.of("Edit", "Write", "NotebookEdit"));
+            allow.add("Bash");
+            deny.remove("Bash(git commit:*)");
+            deny.addAll(FULL_ACCESS_GIT_DENY);
+        } else if (impl) {
             tools.addAll(List.of("Edit", "Write", "NotebookEdit"));
             allow.add("Bash(" + build(Files.readString(runDir.resolve("brief.md"))) + ")");
         } else {

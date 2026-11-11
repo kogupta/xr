@@ -40,7 +40,13 @@ public final class Xr {
                 case "chore" -> System.exit(chore(Flags.parse(rest, "model", "profile", "project", "title", "max-time", "detach", "json", "idem")));
                 case "committee" -> System.exit(Committee.run(Flags.parse(rest, "profiles", "project", "plan", "title", "add-dir", "max-time", "ide")));
                 case "tail" -> tail(Flags.parse(rest, "limit"));
-                case "template" -> Templates.print(Flags.parse(rest, "kind", "plan", "title"));
+                case "template" -> {
+                    if (rest.isEmpty()) {
+                        System.err.println(Templates.USAGE);
+                        System.exit(ExitCode.USAGE.code);
+                    }
+                    Templates.print(Flags.parse(rest, "kind", "plan", "title"));
+                }
                 case "profiles" -> Profiles.list(Flags.parse(rest, "json"));
                 case "agy-models" -> {
                     if (Flags.parse(rest, "refresh").get("refresh").isPresent()) ModelCache.expire("agy");

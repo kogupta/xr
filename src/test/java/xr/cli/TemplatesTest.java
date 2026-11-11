@@ -2,7 +2,9 @@ package xr.cli;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import xr.friction.FrictionLog;
 import xr.session.Kind;
+import xr.state.StateLog;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -54,5 +56,28 @@ class TemplatesTest {
         assertEquals(2, xr.run("template", "subagent", "--kind", "plan").exit());
         assertEquals(2, xr.run("template", "subagent", "--kind", "review", "--plan", plan.toString()).exit());
         assertEquals("<xr-envelope-contract kind=\"review\"/>", Templates.marker(Kind.Name.REVIEW, java.util.Optional.empty()));
+    }
+
+    @Test
+    void bareTemplateIsAUsageRequestAndRecordsNoFriction() throws Exception {
+        var xr = new XrProcess(home);
+        var r = xr.run("template");
+        assertEquals(2, r.exit(), r.err());
+        assertTrue(r.err().contains("usage:"), r.err());
+        assertTrue(FrictionLog.of(StateLog.in(xr.state())).read().occurrences().isEmpty());
+    }
+
+    @Test
+    void aKindAskedForAsATemplateNamesTheRightCommands() throws Exception {
+        var xr = new XrProcess(home);
+        for (var args : List.of(List.of("template", "review", "--title", "t"), List.of("template", "--kind", "review"))) {
+            var r = xr.run(args.toArray(String[]::new));
+            assertEquals(2, r.exit(), r.err());
+            assertTrue(r.err().contains("xr template subagent --kind review"), r.err());
+            assertTrue(r.err().contains("xr template handoff"), r.err());
+        }
+        var plan = xr.run("template", "plan");
+        assertEquals(2, plan.exit(), plan.err());
+        assertTrue(plan.err().contains("--plan"), plan.err());
     }
 }

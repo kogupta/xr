@@ -20,7 +20,7 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 - `xr profiles [--json]`: the named model and thinking bundles, with what `xr calib` knows of each (below); `--profile <name>` on `start`, `impl`, `plan`, `chore` and `ask` stands for `--model` and `--thinking`.
 - `xr committee --profiles <a>,<b> --project <abs dir> [--plan <abs file>] <brief.md>`: the same review on two profiles, then one cross-rebuttal round each.
 - `xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir> <report | ->`: record a Claude Code subagent's final report as a session.
-- `xr template handoff|advisor|subagent [--kind review|plan|impl] [--plan <abs file>]`: print a brief template.
+- `xr template handoff|advisor [--title <t>] | xr template subagent --kind review|plan|impl [--plan <abs file>] [--title <t>]`: print a brief template.
 - `xr label <id> --source <harness:model> F1=accept:verified` and `xr calib [--outcome <git repo>]`: label review findings and compare reviewers (below).
 - `xr verdict-check <file>` and `xr envelope-check <file | -> --kind plan|review|impl|chore`: check a saved final answer, or one on stdin.
 - `xr health [--days 7] [--json]`, `xr friction add --kind <k> --detail <text> [--session <id>]` and `xr friction resolve <fingerprint> --commit <sha> [--note <text>]`: what went wrong in and around xr, and the fixes (below).

@@ -216,7 +216,7 @@ class EndToEndTest {
                     .findFirst().orElse(null);
         }
         assertNotNull(pa, "pa's first turn ended");
-        var ask = xr("ask", pa.value(), "an unrelated follow-up");
+        var ask = xr("ask", pa.value(), "an unrelated follow-up\n\n## Dispositions\nF1: rejected - already covered");
         assertEquals(0, ask.exit(), msg(ask));
         var r = running.get(120, TimeUnit.SECONDS);
         assertEquals(2, r.exit(), msg(r));
@@ -325,6 +325,31 @@ class EndToEndTest {
         assertEquals(0, last.exit(), msg(last));
         var h = history();
         assertEquals(List.of("REVISE", "AGREE"), h.verdicts(ReviewId.of(id)).stream().map(Event.Verdict::label).toList());
+        assertEquals(1, h.events().stream().filter(e -> e instanceof Event.Dispositions).count());
+    }
+
+    @Test
+    void reviewVerdictsSetExitAndOpenFindingsNeedDispositions() throws Exception {
+        Files.writeString(project.resolve("A.java"), "class A {}\n");
+        var s = script(turn("s1", "\"final\":" + verdict("REVISE", FINDING)), turn("s1", "\"final\":" + verdict("AGREE", "")),
+                turn("s1", "\"final\":" + verdict("BLOCKED", FINDING)));
+        var launched = xr("start", "--detach", "--model", "fake:" + s, "--thinking", "low", "--project", project.toString(), "--ide", "off",
+                brief.toString());
+        assertEquals(0, launched.exit(), msg(launched));
+        var id = session();
+        var revised = xr("wait", id.value());
+        assertEquals(3, revised.exit(), msg(revised));
+        assertTrue(revised.out().contains("next: xr ask " + id + " @<file with ## Dispositions for F1>"), msg(revised));
+        var refused = xr("ask", id.value(), "no dispositions");
+        assertEquals(2, refused.exit(), msg(refused));
+        assertEquals(1, history().find(id).turns().size());
+        var dispositions = Files.writeString(home.resolve("review-dispositions.md"), "## Dispositions\nF1: accepted - fixed\n");
+        var agreed = xr("ask", id.value(), "@" + dispositions);
+        assertEquals(0, agreed.exit(), msg(agreed));
+        var blocked = xr("ask", id.value(), "review again");
+        assertEquals(4, blocked.exit(), msg(blocked));
+        var h = history();
+        assertEquals(List.of("REVISE", "AGREE", "BLOCKED"), h.verdicts(id).stream().map(Event.Verdict::label).toList());
         assertEquals(1, h.events().stream().filter(e -> e instanceof Event.Dispositions).count());
     }
 

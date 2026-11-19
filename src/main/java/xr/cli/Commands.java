@@ -104,7 +104,8 @@ public final class Commands {
                   xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|strict|off]
                                              (--thinking changes effort for this and later turns; same model;
-                                              a review stays a review, an impl session stays an impl session, a plan stays a plan)
+                                              a review stays a review, an impl session stays an impl session, a plan stays a plan);
+                                             plan and review asks need a ## Dispositions line per open finding
                   xr reply <id> [--turn N] Q1="answer" Q2=@file   answer every open question of the latest turn; resumes the session
                   xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]
                                              block until the turns settle; exit codes as below
@@ -114,7 +115,7 @@ public final class Commands {
                 launching verbs (start, impl, plan, chore, ask, reply, recover --resume) run each turn as a systemd user unit and wait
                 for it; --detach returns at once with a receipt, --json prints it as {id, turn, unit, state, next}, --idem <key> makes a
                 retried call return the first launch's receipt; ask, reply and recover --resume take --reset-breaker.
-                exit codes: 0 done (plan AGREE), 1 failed, 2 usage or refusal, 3 plan REVISE, 4 plan BLOCKED, 5 malformed, 10 question,
+                exit codes: 0 done (plan or review AGREE), 1 failed, 2 usage or refusal, 3 plan or review REVISE, 4 plan or review BLOCKED, 5 malformed, 10 question,
                   11 worker blocked, 12 lost or cancelled, 13 stalled, 14 wait timeout, 70 internal error, 124 max-time
                   xr status [<review-id>]
                   xr result [<review-id>] [--turn N]

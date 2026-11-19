@@ -22,7 +22,7 @@ class OwnershipTest {
         var opened = xr.run(Map.of("XR_OWNER", "parent", "XR_LINEAGE", "workflow"), report,
                 "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5", "--thinking", "high",
                 "--kind", "review", "--project", project.toString(), "-");
-        assertEquals(0, opened.exit(), opened.err());
+        assertEquals(3, opened.exit(), opened.err());
         var list = xr.run("list", "--json", "--owner", "parent");
         var item = (Json.Obj) ((Json.Arr) Json.parse(list.out().strip())).items().getFirst();
         var id = item.str("id");
@@ -49,7 +49,7 @@ class OwnershipTest {
     void abortAndAdoptAreDurableAndGuarded() throws Exception {
         var xr = new XrProcess(home);
         var project = Files.createDirectory(home.resolve("project"));
-        assertEquals(0, xr.run(Map.of(), RecordTest.REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5",
+        assertEquals(3, xr.run(Map.of(), RecordTest.REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5",
                 "--thinking", "high", "--kind", "review", "--project", project.toString(), "-").exit());
         var item = (Json.Obj) ((Json.Arr) Json.parse(xr.run("list", "--json").out().strip())).items().getFirst();
         var id = item.str("id");
@@ -66,7 +66,7 @@ class OwnershipTest {
     void racingMutationAndPrepareAreSerializedAcrossJvms() throws Exception {
         var xr = new XrProcess(home);
         var project = Files.createDirectory(home.resolve("project"));
-        assertEquals(0, xr.run(Map.of("XR_OWNER", "parent"), RecordTest.REVIEW, "record", "--harness", "cc-subagent",
+        assertEquals(3, xr.run(Map.of("XR_OWNER", "parent"), RecordTest.REVIEW, "record", "--harness", "cc-subagent",
                 "--model", "claude-opus-5-5", "--thinking", "high", "--kind", "review", "--project", project.toString(), "-").exit());
         var item = (Json.Obj) ((Json.Arr) Json.parse(xr.run("list", "--json").out().strip())).items().getFirst();
         var id = item.str("id");

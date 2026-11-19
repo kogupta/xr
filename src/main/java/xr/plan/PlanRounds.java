@@ -96,9 +96,8 @@ public final class PlanRounds {
         return verdictEvent(review, n, Envelope.read(events, Envelope.Expect.VERDICT), planSha, now);
     }
 
-    /// The dispositions of an `ask` on a code review: optional, but when the message has a `## Dispositions` section it covers every open finding.
+    /// The dispositions of an `ask` on a code review: like a plan round, every open finding of the last valid verdict needs one line.
     public static List<Disposition> reviewDispositions(History history, Review review, String message) {
-        if (Markdown.section(message, "dispositions").isEmpty()) return List.of();
         return dispositions(message, history.openFindings(review.id()));
     }
 }

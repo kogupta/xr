@@ -96,8 +96,9 @@ public record FrictionLog(StateLog state) {
         }
     }
 
-    /// The Claude Code session running this xr (CLAUDE_CODE_SESSION_ID).
+    /// The orchestrator running this xr: CLAUDE_CODE_SESSION_ID, else XR_OWNER.
     public static Optional<String> orchestrator() {
-        return Optional.ofNullable(System.getenv("CLAUDE_CODE_SESSION_ID")).map(String::strip).filter(s -> !s.isEmpty());
+        return Optional.ofNullable(System.getenv("CLAUDE_CODE_SESSION_ID")).map(String::strip).filter(s -> !s.isEmpty())
+                .or(() -> Optional.ofNullable(System.getenv("XR_OWNER")).map(String::strip).filter(s -> !s.isEmpty()));
     }
 }

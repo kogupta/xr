@@ -85,6 +85,9 @@ public final class Attention {
         m.put("state", need.orElse(null) == Need.STALLED ? "stalled" : t.stateKey());
         m.put("attention", need.map(Need::key).orElse(null));
         m.put("next", need.map(n -> next(h, r, t, n, stall)).orElse(null));
+        m.put("verdict", t.phase() == Turn.Phase.ENDED
+                ? h.verdict(r.id(), t.n()).map(v -> v.valid().map(pv -> pv.decision().name()).orElse("MALFORMED")).orElse(null)
+                : null);
         m.put("orchestrator", r.turns().getFirst().launch().flatMap(Event.Launch::orchestrator).orElse(null));
         var ownership = xr.state.Ownership.current(h, r.id());
         m.put("owner", ownership.map(Event.Ownership::owner).orElse(null));

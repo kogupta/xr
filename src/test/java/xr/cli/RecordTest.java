@@ -56,7 +56,7 @@ class RecordTest {
     @Test
     void aValidReviewIsADoneSessionWithItsVerdict() throws Exception {
         var r = record("review", REVIEW);
-        assertEquals(0, r.exit(), r.err());
+        assertEquals(3, r.exit(), r.err());
         assertTrue(r.out().contains("ended its review: REVISE"), r.out());
         var s = list().getFirst();
         assertEquals("cc-subagent", s.str("harness"));
@@ -103,7 +103,7 @@ class RecordTest {
         assertEquals(5, record("review", "no envelope here").exit());
         assertEquals(1, list("--attention").size());
         var r = record("review", REVIEW);
-        assertEquals(0, r.exit(), r.out() + r.err());
+        assertEquals(3, r.exit(), r.out() + r.err());
         var sessions = list();
         assertEquals(1, sessions.size(), "the continuation is not a second session");
         assertEquals(2, (int) sessions.getFirst().num("turn"));
@@ -111,16 +111,16 @@ class RecordTest {
         assertEquals(0, list("--attention").size(), "the later report supersedes the malformed one");
         var other = xr.run(Map.of(), REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5", "--thinking", "high", "--kind", "review",
                 "--project", project.toString(), "--agent", "b456", "-");
-        assertEquals(0, other.exit(), other.out() + other.err());
+        assertEquals(3, other.exit(), other.out() + other.err());
         assertEquals(2, list().size(), "another agent id is another session");
         var otherModel = xr.run(Map.of(), REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-sonnet-5", "--thinking", "high", "--kind", "review",
                 "--project", project.toString(), "--agent", "a123", "-");
-        assertEquals(0, otherModel.exit(), otherModel.out() + otherModel.err());
+        assertEquals(3, otherModel.exit(), otherModel.out() + otherModel.err());
         var elsewhere = Files.createDirectories(home.resolve("other"));
         Files.writeString(elsewhere.resolve("A.java"), "class A {}\n");
         var otherProject = xr.run(Map.of(), REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5", "--thinking", "high", "--kind", "review",
                 "--project", elsewhere.toString(), "--agent", "a123", "-");
-        assertEquals(0, otherProject.exit(), otherProject.out() + otherProject.err());
+        assertEquals(3, otherProject.exit(), otherProject.out() + otherProject.err());
         assertEquals(4, list().size(), "a report of the same agent with another model or project is a session of its own");
         assertEquals(1, list().stream().filter(s -> s.num("turn") == 2).count(), "only the first session has a second turn");
         assertTrue(StateLog.in(xr.state()).readQuietly().skipped().isEmpty());

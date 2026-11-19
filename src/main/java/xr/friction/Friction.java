@@ -27,7 +27,7 @@ public sealed interface Friction {
         }
     }
 
-    /// `ev: friction`. `harness` and `model` are the session's when it has one, else what the command named (`--model`); `orchestrator` is the Claude Code session that ran the command (CLAUDE_CODE_SESSION_ID). `fingerprint` is [#fingerprint] of the kind and detail, so occurrences that differ only in ids, paths and numbers group together.
+    /// `ev: friction`. `harness` and `model` are the session's when it has one, else what the command named (`--model`); `orchestrator` is the orchestrator that ran the command: CLAUDE_CODE_SESSION_ID, else XR_OWNER. `fingerprint` is [#fingerprint] of the kind and detail, so occurrences that differ only in ids, paths and numbers group together.
     record Occurred(Instant ts, FrictionKind kind, Source source, Optional<String> harness, Optional<String> model, Optional<ReviewId> session, Optional<TurnNo> turn,
                     Optional<String> orchestrator, String detail, String fingerprint) implements Friction {
         public Occurred {

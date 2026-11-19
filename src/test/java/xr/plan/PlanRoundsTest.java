@@ -91,10 +91,11 @@ class PlanRoundsTest {
     }
 
     @Test
-    void aReviewTakesDispositionsOnlyWhenTheMessageHasThem() {
+    void aReviewRequiresDispositionsForEveryOpenFinding() {
         var review = session("20261001-100000");
-        assertEquals(List.of(), PlanRounds.reviewDispositions(history, review, "Please look at the tests too."));
+        assertThrows(UserError.class, () -> PlanRounds.reviewDispositions(history, review, "Please look at the tests too."));
         assertThrows(UserError.class, () -> PlanRounds.reviewDispositions(history, review, "## Dispositions\nF1: accepted - done\n"));
+        assertEquals(2, PlanRounds.reviewDispositions(history, review, "## Dispositions\nF1: accepted - done\nF2: rejected - covered\n").size());
     }
 
     @Test

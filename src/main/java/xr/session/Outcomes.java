@@ -25,7 +25,7 @@ public final class Outcomes {
         return switch (t.phase()) {
             case LOST, CANCELLED, LEGACY -> ExitCode.LOST.code;
             case ENDED -> t.origin() instanceof Turn.Origin.Legacy ? legacyExit(h, r, t) : switch (t.end().orElseThrow().status()) {
-                case DONE -> r.kind() instanceof Kind.Plan
+                case DONE -> r.kind() instanceof Kind.Plan || r.kind() instanceof Kind.Review
                         ? h.verdict(r.id(), t.n()).flatMap(xr.state.Event.Verdict::valid).map(v -> PlanVerdict.exitCode(v).code).orElse(ExitCode.MALFORMED.code)
                         : ExitCode.OK.code;
                 case QUESTION -> ExitCode.QUESTION.code;
@@ -123,7 +123,7 @@ public final class Outcomes {
                     yield Optional.of("xr reply " + r.id() + " " + String.join(" ", q.questions().stream().map(a -> a.id() + "=<answer>").toList()));
                 }
                 var open = h.openFindings(r.id());
-                if (r.kind() instanceof Kind.Plan && !open.isEmpty()) {
+                if ((r.kind() instanceof Kind.Plan || r.kind() instanceof Kind.Review) && !open.isEmpty()) {
                     yield Optional.of("xr ask " + r.id() + " @<file with ## Dispositions for " + String.join(", ", open.stream().map(Object::toString).toList()) + ">");
                 }
                 yield Optional.empty();

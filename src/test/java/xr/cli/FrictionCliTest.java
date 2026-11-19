@@ -109,6 +109,14 @@ class FrictionCliTest {
     }
 
     @Test
+    void ownerNamesTheOrchestratorWhenClaudeSessionIsBlank() throws Exception {
+        var xr = new XrProcess(home);
+        var added = xr.run(Map.of("CLAUDE_CODE_SESSION_ID", "", "XR_OWNER", "omp-1"), "", "friction", "add", "--kind", "cli-usage", "--detail", "x");
+        assertEquals(0, added.exit(), added.err());
+        assertEquals(Optional.of("omp-1"), log(xr).read().occurrences().getFirst().orchestrator());
+    }
+
+    @Test
     void aCliUsageRightAfterXrsOwnUsageErrorIsTheSameFailure() throws Exception {
         var xr = new XrProcess(home);
         assertEquals(2, xr.run("wait", "--bogus", "x").exit());

@@ -78,11 +78,11 @@ One table for `xr wait` and for the foreground launching commands:
 
 | code | meaning |
 |---|---|
-| 0 | done; plan verdict AGREE |
+| 0 | done; plan or review verdict AGREE |
 | 1 | failed: worker status failed, harness non-zero exit, harness-failed, launch-failed, chore verification failed |
 | 2 | usage error, or a refusal before any turn starts |
-| 3 | plan verdict REVISE |
-| 4 | plan verdict BLOCKED |
+| 3 | plan or review verdict REVISE |
+| 4 | plan or review verdict BLOCKED |
 | 5 | malformed envelope or verdict |
 | 10 | the worker asked questions (`xr reply`) |
 | 11 | the worker is blocked (envelope status blocked) |
@@ -91,6 +91,8 @@ One table for `xr wait` and for the foreground launching commands:
 | 14 | the wait's own `--timeout` elapsed |
 | 70 | internal error |
 | 124 | the turn hit `--max-time` |
+
+`xr record` and `xr recover --finish` use the same codes for the turn they record or finish; for `xr record`, 3 and 4 report the recorded verdict, not a failed recording.
 
 ## The envelope
 
@@ -117,7 +119,7 @@ When a turn ends with questions, `xr reply <id> Q1="..." Q2=@file` must answer e
 
 ## Claude Code integration
 
-Every launch records the Claude Code session that ran it, from `CLAUDE_CODE_SESSION_ID`, as `orchestrator` in its `launch` event. `xr list --json` prints one object per session with its latest turn's state, `attention` (question, blocked, failed for failed, harness-failed, launch-failed, malformed or timeout, stalled, lost; null when it needs nothing) and `next`, the command to run; it records lost turns first. `--orchestrator <id>` keeps the sessions one Claude Code session launched, `--attention` those that need attention. Its stall check is one-shot: a running turn of a streaming harness whose log and `.err` have not changed for the stall window since its start. The xr-bridge mod (dotfiles `home_dir/.claude/mods/xr-bridge`) runs it after each turn and shows a band above the prompt when a session of this Claude Code session needs attention.
+Every launch records the Claude Code session that ran it, from `CLAUDE_CODE_SESSION_ID`, as `orchestrator` in its `launch` event. `xr list --json` prints one object per session with its latest turn's state, `attention` (question, blocked, failed for failed, harness-failed, launch-failed, malformed or timeout, stalled, lost; null when it needs nothing), `next`, the command to run, and `verdict` (AGREE, REVISE, BLOCKED, MALFORMED, or null); it records lost turns first. `--orchestrator <id>` keeps the sessions one Claude Code session launched, `--attention` those that need attention. Its stall check is one-shot: a running turn of a streaming harness whose log and `.err` have not changed for the stall window since its start. The xr-bridge mod (dotfiles `home_dir/.claude/mods/xr-bridge`) runs it after each turn and shows a band above the prompt when a session of this Claude Code session needs attention.
 
 A Claude Code subagent is a participant like any harness. `xr template subagent --kind review` prints a brief whose output contract is the envelope of that kind and which ends with the marker `<xr-envelope-contract kind="review"/>` (`kind="plan" plan="<file>"` for a plan review). For an Agent call whose prompt holds the marker, xr-bridge checks the subagent's final report with `xr envelope-check -` and records it with `xr record --harness cc-subagent`, which appends a session of one ended turn (a `launch` with unit `cc-subagent`, the verdict of a review or plan, the `end` with the envelope's status) read with the envelope rules of its kind. So `xr list`, `result`, `status`, `tail`, `calib` and `label` cover subagents; xr refuses to run a turn of such a session, and its questions go back to the subagent through SendMessage. A later report of the same subagent (`--agent`, after a SendMessage continuation) is the next turn of the same session, so its attention follows the latest report. The mod checks and records each report after the Agent result returns, in the subagent's own directory (its worktree when isolated), and on a malformed report tells the orchestrator what was wrong with a later tool result; a missing, older or slow xr is skipped without a word.
 
@@ -139,7 +141,7 @@ Herdr can manage multiple interactive agents in terminal panes, but it does not 
 
 ## Friction and health
 
-xr records what goes wrong as friction, so it can be fixed from data. Each occurrence has a kind, the harness and model, the session and turn when known, the Claude Code session that ran the command, a one-line detail and a fingerprint: the kind and a sha-256 of the detail with ids, UUIDs, paths, digests, numbers and quoted values replaced, cut to 8 hex digits (`usage-error-3fa9c1d2`), so occurrences of one problem group together.
+xr records what goes wrong as friction, so it can be fixed from data. Each occurrence has a kind, the harness and model, the session and turn when known, the orchestrator (CLAUDE_CODE_SESSION_ID, else XR_OWNER), a one-line detail and a fingerprint: the kind and a sha-256 of the detail with ids, UUIDs, paths, digests, numbers and quoted values replaced, cut to 8 hex digits (`usage-error-3fa9c1d2`), so occurrences of one problem group together.
 
 | kind | recorded by | when |
 |---|---|---|
@@ -153,7 +155,7 @@ xr records what goes wrong as friction, so it can be fixed from data. Each occur
 | unanswered-question | `xr health`, when it reads the log | a turn's questions without `xr reply` for an hour (`XR_UNANSWERED_S`); never written |
 | guard-denial, cli-usage, retried-launch | `xr friction add` (the xr-bridge mod) | peer-guard denied an xr command; an xr Bash command exited 2 with no friction of xr's own; the same launch ran again within minutes |
 
-Recording is best effort: it runs under the state lock, and a failure to record is swallowed, so friction never changes what a command does or exits with. A `cli-usage` added within 2 minutes of a usage error, breaker trip or refused reply that xr recorded for the same Claude Code session is that failure and is not recorded again (`xr friction add` prints `covered <fingerprint>`); one with no such twin is a failure xr never saw, such as the wrapper's build failing.
+Recording is best effort: it runs under the state lock, and a failure to record is swallowed, so friction never changes what a command does or exits with. A `cli-usage` added within 2 minutes of a usage error, breaker trip or refused reply that xr recorded for the same orchestrator is that failure and is not recorded again (`xr friction add` prints `covered <fingerprint>`); one with no such twin is a failure xr never saw, such as the wrapper's build failing.
 
 `xr health` reads the friction of the last `--days` (7) against the same span before it: counts by kind and harness with their trend (new, up, down, flat), the top fingerprints with their counts, harnesses, latest example and the sessions they came from, then the reviewer table of `xr calib`. `xr friction resolve <fingerprint> --commit <sha>` records a fix; health then hides the fingerprint until it occurs again after the resolution, and shows it as regressed. `--json` prints the same as one object; its `alert` lists the fingerprints that need work: unresolved with at least 3 occurrences in the window, or regressed. The xr-bridge mod shows a one-line band at session start when `alert` is not empty, pointing at the `/xr-improve` skill, which takes the top item through a fix, a build, a review by another model and the user's go-ahead to merge.
 
@@ -189,7 +191,7 @@ Each resolution is `accepted`, `rejected` or `superseded`, and every line needs 
 
 ## Review findings and calibration
 
-A code review (`xr start`) ends with the same verdict as a plan review, and xr records it as a verdict event. A review that ends done exits 0 whatever its verdict; a missing or malformed verdict exits 5 and is recorded as `verdict: MALFORMED`. `xr ask` on a review may carry a `## Dispositions` section; when it does, it must cover every open finding.
+A code review (`xr start`) ends with the same verdict as a plan review, and xr records it as a verdict event. A review that ends done exits 0 for AGREE, 3 for REVISE and 4 for BLOCKED; a missing or malformed verdict exits 5 and is recorded as `verdict: MALFORMED`. An `xr ask` on a review with open findings must carry a `## Dispositions` section covering each of them, as for plans.
 
 Evidence cites `path:line` and quotes the code there. When xr records a verdict, it checks every finding's evidence against the files and stores `evidenceCheck` on the finding: `verified` (the lines exist and each quote is near them), `quote-mismatch`, `bad-ref` (missing file or line past the end) or `no-ref`. Plan findings get the same check.
 

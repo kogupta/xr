@@ -80,7 +80,7 @@ class EndToEndTest {
         var err = Files.createTempFile(home, "err", ".txt");
         var pb = new ProcessBuilder(cmd).directory(home.toFile()).redirectOutput(out.toFile()).redirectError(err.toFile());
         var e = pb.environment();
-        List.of("XR_TEST_HALT_AT", "XR_DRY_RUN", "XR_STALL_S", "XR_NO_IDE").forEach(e::remove);
+        List.of("XR_TEST_HALT_AT", "XR_DRY_RUN", "XR_STALL_S", "XR_NO_IDE", "XR_OWNER", "XR_GENERATION", "XR_LINEAGE").forEach(e::remove);
         e.put("XDG_STATE_HOME", home.resolve("state").toString());
         e.put("XDG_CONFIG_HOME", home.resolve("config").toString());
         e.put("XR_UNIT_PREFIX", unitPrefix);
@@ -594,4 +594,47 @@ class EndToEndTest {
         assertTrue(dry.out().contains("argv: xr.harness.FakeWorker"), msg(dry));
         assertFalse(Files.exists(home.resolve("state/xr/reviews.jsonl")) && !history().events().isEmpty());
     }
+    @Test
+    void ownedQuestionAndTransferFenceEveryContinuation() throws Exception {
+        var s = script(turn("s1", "\"final\":" + QUESTION), turn("s1", "\"final\":" + DONE), turn("s1", "\"final\":" + DONE));
+        assertEquals(10, run(Map.of("XR_OWNER", "parent"), impl(s)).exit());
+        var id = session().value();
+        var parent = Map.of("XR_OWNER", "parent", "XR_GENERATION", "1");
+        var successor = Map.of("XR_OWNER", "successor", "XR_GENERATION", "2");
+        assertEquals(2, xr("reply", id, "Q1=x").exit());
+        assertEquals(0, xr("transfer", "prepare", id, "--transfer", "t", "--owner", "parent", "--generation", "1", "--to", "successor").exit());
+        assertEquals(2, xr(parent, "reply", id, "Q1=x").exit());
+        assertEquals(0, xr("transfer", "finalize", id, "--transfer", "t", "--owner", "parent", "--generation", "1", "--to", "successor").exit());
+        assertEquals(2, xr(successor, "reply", id, "Q1=x").exit());
+        assertEquals(0, xr("transfer", "release", id, "--transfer", "t", "--owner", "parent", "--generation", "1", "--to", "successor").exit());
+        assertEquals(2, xr(parent, "reply", id, "Q1=x").exit());
+        assertEquals(0, xr(successor, "reply", id, "Q1=x").exit());
+        assertEquals(2, xr(parent, "ask", id, "continue").exit());
+        assertEquals(0, xr(successor, "ask", id, "continue").exit());
+    }
+
+    @Test
+    void ownedCancelAndRecoveryRequireTheCurrentGeneration() throws Exception {
+        var s = script(turn("s1", "\"silence\":60000,\"final\":" + DONE), turn("s1", "\"final\":" + DONE));
+        assertEquals(0, run(Map.of("XR_OWNER", "parent"), impl(s, "--detach")).exit());
+        var id = session().value();
+        until("the turn started", h -> h.find(java.util.Optional.of(id)).latest().progress().start().isPresent());
+        assertEquals(2, xr("cancel", id).exit());
+        assertEquals(12, xr(Map.of("XR_OWNER", "parent", "XR_GENERATION", "1"), "cancel", id).exit());
+        assertEquals(2, xr("recover", "--resume", id).exit());
+        assertEquals(0, xr(Map.of("XR_OWNER", "parent", "XR_GENERATION", "1"), "recover", "--resume", id).exit());
+    }
+
+    @Test
+    void ownedRecoverFinishIsFenced() throws Exception {
+        var s = script(turn("s1", "\"final\":" + DONE));
+        assertEquals(12, run(Map.of("XR_OWNER", "parent", "XR_TEST_HALT_AT", "after-harness-exit"), impl(s)).exit());
+        var id = session().value();
+        assertEquals(2, xr("recover", "--finish", id).exit());
+        assertEquals(0, xr("transfer", "prepare", id, "--transfer", "finish", "--owner", "parent", "--generation", "1", "--to", "next").exit());
+        assertEquals(2, xr(Map.of("XR_OWNER", "parent", "XR_GENERATION", "1"), "recover", "--finish", id).exit());
+        assertEquals(0, xr("transfer", "abort", id, "--transfer", "finish", "--owner", "parent", "--generation", "1", "--to", "next").exit());
+        assertEquals(0, xr(Map.of("XR_OWNER", "parent", "XR_GENERATION", "1"), "recover", "--finish", id).exit());
+    }
+
 }

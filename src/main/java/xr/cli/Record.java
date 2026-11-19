@@ -60,6 +60,7 @@ public final class Record {
         var planSha = plan.isPresent() ? Optional.of(Chore.sha256(Files.readAllBytes(plan.get().path()))) : Optional.<String>empty();
         var recorded = Reviews.LOG.transaction(tx -> {
             var earlier = agent.isPresent() ? continued(tx.history(), agent.get(), kind, model, project, Launcher.orchestrator()) : Optional.<Review>empty();
+            if (earlier.isPresent()) xr.state.Ownership.require(tx.history(), earlier.get().id());
             var review = earlier.map(r -> r.withKind(kind)).orElse(null);
             var runDir = review == null ? Runner.newRunDir(Reviews.STATE) : review.runDir();
             var n = review == null ? TurnNo.FIRST : review.latest().n().next();
@@ -76,6 +77,7 @@ public final class Record {
             events.add(new Event.Launch(review.id(), n, Instant.now(), UNIT, spec, Chore.sha256(specBytes), Optional.empty(), Optional.empty(),
                     new Event.TurnSettings.Agent(thinking, Ide.OFF), List.of(),
                     n.isFirst() ? Optional.of(new Event.Opening(kind, model, project, title, runDir)) : Optional.empty(), Launcher.orchestrator()));
+            if (n.isFirst()) xr.state.Ownership.opening(review.id()).ifPresent(events::add);
             events.addAll(finish.events(review, n, false));
             tx.append(events);
             var rid = review.id();
@@ -99,6 +101,9 @@ public final class Record {
         Review found = null;
         for (var r : h.reviews().values()) {
             if (r.harness().id() != HarnessName.CC_SUBAGENT || r.kind().name() != kind.name() || !r.model().equals(model) || !r.project().equals(project)) continue;
+            var owner = xr.state.Ownership.current(h, r.id());
+            var requested = Optional.ofNullable(System.getenv("XR_OWNER")).filter(s -> !s.isBlank());
+            if (!owner.map(Event.Ownership::owner).equals(requested)) continue;
             if (!planPath(r.kind()).equals(planPath(kind))) continue;
             var opened = h.events().stream().filter(e -> e instanceof Event.Launch l && l.id().equals(r.id()) && l.turn().isFirst()).map(Event.Launch.class::cast).findFirst();
             if (opened.isEmpty() || !opened.get().orchestrator().equals(orchestrator)) continue;

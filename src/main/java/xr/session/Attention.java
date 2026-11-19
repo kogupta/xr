@@ -86,6 +86,12 @@ public final class Attention {
         m.put("attention", need.map(Need::key).orElse(null));
         m.put("next", need.map(n -> next(h, r, t, n, stall)).orElse(null));
         m.put("orchestrator", r.turns().getFirst().launch().flatMap(Event.Launch::orchestrator).orElse(null));
+        var ownership = xr.state.Ownership.current(h, r.id());
+        m.put("owner", ownership.map(Event.Ownership::owner).orElse(null));
+        m.put("generation", ownership.map(Event.Ownership::generation).orElse(null));
+        m.put("lineage", ownership.map(Event.Ownership::lineage).orElse(null));
+        m.put("pendingTransfer", ownership.filter(o -> o.action().equals("prepare") || o.action().equals("finalize"))
+                .map(o -> Map.of("id", o.transfer(), "phase", o.action(), "from", o.from(), "to", o.to(), "expected", o.expected())).orElse(null));
         m.put("ts", t.end().map(Event.End::ts).or(() -> t.progress().lost().map(Event.Lost::ts)).orElse(t.started()).toString());
         return m;
     }

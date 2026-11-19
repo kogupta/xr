@@ -28,7 +28,7 @@ record XrProcess(Path home) {
         var err = Files.createTempFile(home, "err", ".txt");
         var pb = new ProcessBuilder(cmd).directory(home.toFile()).redirectOutput(out.toFile()).redirectError(err.toFile());
         var e = pb.environment();
-        List.of("XR_TEST_HALT_AT", "XR_DRY_RUN", "XR_STALL_S", "XR_NO_IDE", "XR_FAKE_HARNESS").forEach(e::remove);
+        List.of("XR_TEST_HALT_AT", "XR_DRY_RUN", "XR_STALL_S", "XR_NO_IDE", "XR_FAKE_HARNESS", "XR_OWNER", "XR_GENERATION", "XR_LINEAGE").forEach(e::remove);
         e.put("XDG_STATE_HOME", home.resolve("state").toString());
         e.put("XDG_CONFIG_HOME", home.resolve("config").toString());
         e.put("CLAUDE_CODE_SESSION_ID", ORCHESTRATOR);

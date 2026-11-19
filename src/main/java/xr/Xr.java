@@ -60,7 +60,8 @@ public final class Xr {
                 case "run-turn" -> System.exit(Turns.runTurn(Flags.parse(rest)));
                 case "status" -> status(Flags.parse(rest));
                 case "result" -> result(Flags.parse(rest, "turn", "json"));
-                case "list" -> list(Flags.parse(rest, "json", "orchestrator", "attention"));
+                case "list" -> list(Flags.parse(rest, "json", "orchestrator", "owner", "attention"));
+                case "transfer" -> xr.state.Ownership.command(Flags.parse(rest, "transfer", "owner", "generation", "to", "lineage"));
                 case "record" -> System.exit(Record.record(Flags.parse(rest, "harness", "model", "thinking", "kind", "title", "project", "plan", "agent")));
                 case "verdict-check" -> System.exit(verdictCheck(Flags.parse(rest)));
                 case "envelope-check" -> System.exit(envelopeCheck(Flags.parse(rest, "kind")));

@@ -16,7 +16,7 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 - `xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]`: block until turns settle.
 - `xr cancel <id>`: stop the latest turn.
 - `xr recover [--finish <id> | --resume <id>]`: record lost turns and list what to continue; finish or resume one.
-- `xr list [--json [--orchestrator <claude session id>] [--attention]]`, `xr status <id>`, `xr result <id>` and `xr tail <id> [--limit N]`: inspect sessions and their output.
+- `xr list [--json [--orchestrator <claude session id>] [--owner <owner>] [--attention]]`, `xr status <id>`, `xr result <id>` and `xr tail <id> [--limit N]`: inspect sessions and their output.
 - `xr profiles [--json]`: the named model and thinking bundles, with what `xr calib` knows of each (below); `--profile <name>` on `start`, `impl`, `plan`, `chore` and `ask` stands for `--model` and `--thinking`.
 - `xr committee --profiles <a>,<b> --project <abs dir> [--plan <abs file>] <brief.md>`: the same review on two profiles, then one cross-rebuttal round each.
 - `xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir> <report | ->`: record a Claude Code subagent's final report as a session.
@@ -26,6 +26,25 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 - `xr health [--days 7] [--json]`, `xr friction add --kind <k> --detail <text> [--session <id>]` and `xr friction resolve <fingerprint> --commit <sha> [--note <text>]`: what went wrong in and around xr, and the fixes (below).
 
 The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). `ask`, `reply` and `recover --resume` also take `--reset-breaker`. Run `xr` without arguments for the full command syntax.
+
+## Orchestrator ownership
+
+Set `XR_OWNER` to an opaque session identity when launching to create an owned session at generation 1. `XR_LINEAGE` optionally sets an immutable workflow identity (default: the initial owner); `XR_GENERATION`, if supplied on a launch, must be 1. Owned sessions require both `XR_OWNER` and the current `XR_GENERATION` on `ask`, `reply`, `cancel`, `recover --resume`, `recover --finish`, and `label`. Unowned and historical Claude sessions retain their previous behavior. `CLAUDE_CODE_SESSION_ID` and `--orchestrator` retain their Claude-specific meaning; they do not confer neutral ownership.
+
+`xr list --json --owner "$owner"` filters by current owner and exposes `owner`, `generation`, `lineage`, and `pendingTransfer` for every session. A pending transfer has `id`, `phase` (`prepare` or `finalize`), `from`, `to`, and `expected`. This list also performs the usual lost-turn sweep. An ordinary fork must use a new owner identity and does not acquire its parent's sessions.
+
+For a coordinated handoff, persist the decision outside xr and use a unique transfer ID per session. Each command uses the same arguments:
+
+```sh
+xr transfer prepare "$id" --transfer "$tid" --owner "$old" --generation "$gen" --to "$new"
+xr transfer abort "$id" --transfer "$tid" --owner "$old" --generation "$gen" --to "$new"    # only before decision
+xr transfer finalize "$id" --transfer "$tid" --owner "$old" --generation "$gen" --to "$new"
+xr transfer release "$id" --transfer "$tid" --owner "$old" --generation "$gen" --to "$new"
+```
+
+Prepare installs a durable fence under the same cross-process lock as turn decisions. Both owners are rejected while prepared and after finalize. Finalize advances the generation; release removes the fence only after the coordinator has finalized all sessions and authorized activation. Abort durably records the pre-decision abort and removes its fence. Retrying a completed phase is safe; a transfer ID cannot be reused. A cancelling turn must settle before preparation. Worker/supervisor lifecycle events and lost-turn observation continue while fenced; the fence applies to orchestrator mutations, not the running turn itself.
+
+Explicitly adopt a legacy unowned session with `xr transfer adopt "$id" --transfer "$tid" --owner unowned --generation 1 --to "$owner" --lineage "$workflow"`; adoption is recorded and only succeeds for an unowned session. Ownership fencing coordinates cooperating local processes; it is not authentication against a malicious local user. The caller must durably coordinate the decision and release across multiple sessions: xr does not provide an atomic multi-session transaction.
 
 ## Turn lifecycle
 

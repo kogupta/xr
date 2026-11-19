@@ -118,7 +118,10 @@ public final class Commands {
                   11 worker blocked, 12 lost or cancelled, 13 stalled, 14 wait timeout, 70 internal error, 124 max-time
                   xr status [<review-id>]
                   xr result [<review-id>] [--turn N]
-                  xr list [--json [--orchestrator <claude session id>] [--attention]]   --json: state, attention and next command per session
+                  xr list [--json [--orchestrator <claude session id>] [--owner <owner>] [--attention]]
+                  xr transfer prepare|abort|finalize|release <id> --transfer <id> --owner <old> --generation <n> --to <new>
+                  xr transfer adopt <id> --transfer <id> --owner unowned --generation 1 --to <owner> --lineage <id>
+                                             neutral ownership: XR_OWNER on launch, XR_OWNER and XR_GENERATION on later mutations
                   xr label <review-id> --source <harness:model> F1=accept:verified F2=reject:unverified ...
                                              an agent's judgement of a plan or code review's findings; basis verified (re-checked
                                              the cited code), outcome or unverified; the reviewer's own model may not label
@@ -382,7 +385,7 @@ public final class Commands {
     /// `xr list [--json [--orchestrator <claude session id>] [--attention]]`. The text form is one line per session, as before; `--json` records lost turns first (one `systemctl show` for the open turns), then prints a JSON array with each session's latest state, what it needs (`attention`: question, blocked, failed, stalled or lost) and the command to run next. `--orchestrator` keeps the sessions that Claude Code session launched, `--attention` those that need attention.
     public static void list(Flags f) throws IOException, InterruptedException {
         if (f.get("json").isEmpty()) {
-            if (f.get("orchestrator").isPresent() || f.get("attention").isPresent()) throw new UserError("--orchestrator and --attention go with --json");
+            if (f.get("orchestrator").isPresent() || f.get("owner").isPresent() || f.get("attention").isPresent()) throw new UserError("--orchestrator, --owner and --attention go with --json");
             list();
             return;
         }
@@ -396,6 +399,7 @@ public final class Commands {
                 FrictionLog.of(Reviews.LOG).observed(h, r.id(), Optional.of(r.latest().n()), FrictionKind.STALLED, Waiter.stallDetail(r, Waiter.STALL));
             }
             if (f.get("orchestrator").isPresent() && !f.get("orchestrator").get().equals(m.get("orchestrator"))) continue;
+            if (f.get("owner").isPresent() && !f.get("owner").get().equals(m.get("owner"))) continue;
             if (f.get("attention").isPresent() && m.get("attention") == null) continue;
             out.add(m);
         }
@@ -442,20 +446,24 @@ public final class Commands {
     }
 
     /// `xr label <id> --source <harness:model> F1=accept:verified F2=reject:unverified`: an agent's judgement of a review's findings, the labels `xr calib` scores reviewers by. The reviewer's own model may not label its findings.
-    public static void label(Flags f) throws IOException {
+    public static void label(Flags f) throws IOException, InterruptedException {
         if (f.positional().size() < 2) {
             throw new UserError("usage: xr label <review-id> --source <harness:model> <finding id>=accept|reject:verified|outcome|unverified ...");
         }
         var source = AgentRef.parse(f.required("source", "the labelling agent as <harness>:<model>, e.g. claude:opus"));
-        var history = Reviews.history();
-        var review = history.find(f.positional().stream().findFirst());
-        var reviewer = history.opening(review.id()).orElseThrow().reviewer();
-        Calibration.checkNotSelf(source, reviewer, review.id());
-        var known = new LinkedHashSet<FindingId>();
-        for (var v : history.verdicts(review.id())) v.findings().forEach(x -> known.add(x.id()));
-        var items = Calibration.parseLabels(f.positional().subList(1, f.positional().size()), known);
-        Reviews.append(new Event.Label(review.id(), java.time.Instant.now(), source, items));
-        IO.println("labelled " + items.size() + " finding(s) of " + review.id());
+        Reviews.LOG.transaction(tx -> {
+            var history = tx.history();
+            var review = history.find(f.positional().stream().findFirst());
+            xr.state.Ownership.require(history, review.id());
+            var reviewer = history.opening(review.id()).orElseThrow().reviewer();
+            Calibration.checkNotSelf(source, reviewer, review.id());
+            var known = new LinkedHashSet<FindingId>();
+            for (var v : history.verdicts(review.id())) v.findings().forEach(x -> known.add(x.id()));
+            var items = Calibration.parseLabels(f.positional().subList(1, f.positional().size()), known);
+            tx.append(new Event.Label(review.id(), java.time.Instant.now(), source, items));
+            IO.println("labelled " + items.size() + " finding(s) of " + review.id());
+            return review.id();
+        });
     }
 
     /// `xr calib [--outcome <git repo>]`: per reviewer, findings, the share whose evidence checks out, the orchestrator's dispositions, independent labels and precision, then the labels per source. `--outcome` adds the outcome check for the reviews whose project is in that repo.

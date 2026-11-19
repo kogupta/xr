@@ -21,6 +21,16 @@ import java.util.regex.Pattern;
 public sealed interface Event {
     ReviewId id();
 
+    /// Durable ownership transition; the complete resulting state is recorded on every change.
+    record Ownership(ReviewId id, String action, String owner, long generation, String lineage,
+                     String transfer, String from, String to, long expected) implements Event {
+        public Ownership {
+            Objects.requireNonNull(id);
+            for (var value : List.of(action, owner, lineage, transfer, from, to)) Objects.requireNonNull(value);
+            if (owner.isBlank() || generation < 1 || lineage.isBlank()) throw new IllegalArgumentException("invalid ownership");
+        }
+    }
+
     /// `ev: start` as xr wrote it before turns ran as systemd units: a turn's process launched, with its pid as the only liveness. Turn 1 also carries the [Opening] of the session, and no later turn does. A turn that has one is a legacy turn ([xr.session.Turn.Origin.Legacy]).
     record Start(ReviewId id, TurnNo turn, Instant ts, long pid, Optional<Instant> pidStart, Path log, Optional<List<Path>> addDirs, TurnSettings settings,
                  Optional<Opening> opening) implements Event {

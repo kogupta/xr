@@ -70,6 +70,8 @@ public final class EventCodec {
         try {
             return switch (ev) {
                 case "start" -> o.get("invocation") != null ? started(o) : start(o);
+                case "ownership" -> new Event.Ownership(id(o), str(o, "action"), str(o, "owner"), longNum(o, "generation"),
+                        str(o, "lineage"), str(o, "transfer"), str(o, "from"), str(o, "to"), longNum(o, "expected"));
                 case "end" -> new Event.End(id(o), turn(o), instant(o, "ts"), integer(o, "exit"), optStr(o, "session").map(SessionId::new),
                         optStr(o, "status").map(s -> TurnStatus.of(s).orElseThrow(() -> new IllegalArgumentException("unknown end status '" + s + "'"))),
                         optStr(o, "envelope").map(Path::of), o.get("recovered") instanceof Json.Bool(var b) && b);
@@ -98,6 +100,17 @@ public final class EventCodec {
     public static Map<String, Object> toJson(Event e) {
         var m = new LinkedHashMap<String, Object>();
         switch (e) {
+            case Event.Ownership o -> {
+                head(m, "ownership", o.id(), Optional.empty());
+                m.put("action", o.action());
+                m.put("owner", o.owner());
+                m.put("generation", o.generation());
+                m.put("lineage", o.lineage());
+                m.put("transfer", o.transfer());
+                m.put("from", o.from());
+                m.put("to", o.to());
+                m.put("expected", o.expected());
+            }
             case Event.Start s -> {
                 head(m, "start", s.id(), Optional.of(s.turn()));
                 m.put("ts", s.ts().toString());

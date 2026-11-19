@@ -105,6 +105,7 @@ public final class Launcher {
             var h = tx.history();
             var before = new ArrayList<Event>();
             if (req.session().isPresent()) {
+                xr.state.Ownership.require(h, req.session().get());
                 var review = h.find(req.session().get());
                 var latest = review.latest();
                 if (latest.open()) {
@@ -170,6 +171,7 @@ public final class Launcher {
                 orchestrator());
         var events = new ArrayList<Event>(before);
         events.add(launch);
+        if (n.isFirst()) xr.state.Ownership.opening(review.id()).ifPresent(events::add);
         events.addAll(prepared.after());
         tx.append(events);
         Supervisor.halt("after-launch");
@@ -193,6 +195,7 @@ public final class Launcher {
         var found = h.launchWithKey(idem.key());
         if (found.isEmpty()) return Optional.empty();
         var l = found.get();
+        xr.state.Ownership.require(h, l.id());
         if (!l.idem().orElseThrow().identity().equals(idem.identity())) {
             throw new UserError("--idem " + idem.key() + " was used for a different request (" + l.id() + " turn " + l.turn() + ")");
         }

@@ -256,6 +256,7 @@ public final class Turns {
         var id = Reviews.history().find(Optional.of(f.positional().getFirst())).id();
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
         var target = Reviews.LOG.transaction(tx -> {
+            xr.state.Ownership.require(tx.history(), id);
             var review = tx.history().find(id);
             var t = review.latest();
             if (t.origin() instanceof Turn.Origin.Legacy) throw new UserError("turn " + t.n() + " of " + id + " started before units; xr cannot cancel it");
@@ -328,8 +329,9 @@ public final class Turns {
         var exit = t.progress().harnessExit().orElseThrow(() -> new UserError("turn " + t.n() + " of " + id
                 + " has no harness-exit: its supervisor died before the harness ended, so its exit code is unknown; use xr recover --resume " + id));
         var spec = spec(t.launch().orElseThrow());
-        var result = PostProcess.finish(review, t.n(), spec, exit.exit(), exit.killed());
         var recorded = Reviews.LOG.transaction(tx -> {
+            xr.state.Ownership.require(tx.history(), id);
+            var result = PostProcess.finish(review, t.n(), spec, exit.exit(), exit.killed());
             var events = result.events(review, t.n(), true);
             var now = tx.history().find(id).latest();
             if (!now.n().equals(t.n()) || now.progress().accept(events.getLast()).isEmpty()) return false;

@@ -10,7 +10,7 @@ import xr.plan.PlanSpec;
 
 import java.time.Duration;
 
-/// What a session does. An agent session (review, impl, plan) runs in omp, codex, claude or zcode with an IDE mode; a chore runs in agy without one. The kind fixes the nudge template, the default time limit and whether the session may edit the project.
+/// What a session does. Agent sessions run in omp, codex, claude or zcode; agy runs impl sessions and chores. The kind fixes the nudge template, the default time limit and whether the session may edit the project.
 public sealed interface Kind {
     sealed interface Agent extends Kind {
         SessionHarness harness();
@@ -32,6 +32,7 @@ public sealed interface Kind {
     /// Read-only by instruction (nudge.md).
     record Review(SessionHarness harness, Ide ide) implements Agent {
         public Review {
+            if (harness instanceof Agy) throw new UserError("agy runs implementation sessions and chores");
             check(harness, ide);
         }
 
@@ -45,6 +46,7 @@ public sealed interface Kind {
         public Impl {
             check(harness, ide);
             java.util.Objects.requireNonNull(access, "access");
+            if (harness instanceof Agy && access == Access.FULL) throw new UserError("--access full is not supported by agy");
             // strict takes the shell away (omp) or leaves the facade as the only search (claude); full access is a shell with every command
             if (access == Access.FULL && ide == Ide.STRICT) throw new UserError("--access full needs the shell that --ide strict takes away; use --ide require");
         }
@@ -78,6 +80,7 @@ public sealed interface Kind {
     /// Read-only; every turn ends with a verdict (nudge-plan.md, see [xr.plan.PlanRounds#planRound]).
     record Plan(SessionHarness harness, Ide ide, PlanSpec spec) implements Agent {
         public Plan {
+            if (harness instanceof Agy) throw new UserError("agy runs implementation sessions and chores");
             check(harness, ide);
             java.util.Objects.requireNonNull(spec, "spec");
         }

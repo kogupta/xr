@@ -19,7 +19,7 @@ import java.util.Optional;
 
 import static xr.cli.Commands.*;
 
-/// xr: drive a single reviewer or implementation session (omp, codex, claude or zcode) from one-shot shell calls.
+/// xr: drive a single reviewer or implementation session (omp, codex, claude, zcode or agy for impl only) from one-shot shell calls.
 ///
 /// Every launch requires an explicit, validated model and thinking level; nothing defaults. State is an append-only event log (${XDG_STATE_HOME:-~/.local/state}/xr/reviews.jsonl) plus one omp JSON event log per turn.
 public final class Xr {

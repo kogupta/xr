@@ -2,6 +2,7 @@ package xr.ide;
 
 import xr.cli.UserError;
 import xr.harness.Zcode;
+import xr.harness.Agy;
 import xr.json.Json;
 import xr.session.Kind;
 
@@ -179,12 +180,12 @@ public final class IntelliJ {
         return String.join("\n", lines.subList(Math.max(0, lines.size() - 5), lines.size()));
     }
 
-    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search. `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning. A mode the harness refuses (codex strict, zcode require or strict) never gets here: [Kind.Agent] cannot hold it.
+    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search. `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning. A mode the harness refuses (codex strict, zcode/agy require or strict) never gets here: [Kind.Agent] cannot hold it.
     public static Ide.Nav nav(Kind.Agent kind, Path project) throws IOException, InterruptedException {
         var mode = kind.ide();
         if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return Ide.Nav.NONE;
         var required = mode == Ide.REQUIRE || mode == Ide.STRICT;
-        if (kind.harness() instanceof Zcode) return Ide.Nav.NONE; // no facade wiring yet; auto runs without IDE tools
+        if (kind.harness() instanceof Zcode || kind.harness() instanceof Agy) return Ide.Nav.NONE; // no facade wiring yet; auto runs without IDE tools
         if (facadeConfig(project).isEmpty()) {
             if (required) {
                 throw new UserError("--ide " + mode.key() + " needs a .mcp.json that registers idea-facade4j in " + project

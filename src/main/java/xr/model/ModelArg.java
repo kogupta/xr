@@ -44,7 +44,7 @@ public sealed interface ModelArg {
         };
     }
 
-    /// The harness and model of a review, impl or plan session: a bare id runs in omp, and an `agy:` prefix is refused.
+    /// The harness and model of an agent session: a bare id runs in omp; agy is available for impl only (checked by the session kind).
     static ForSession forSession(String arg) {
         var parsed = parse(arg);
         SessionHarness harness = switch (parsed) {
@@ -53,7 +53,7 @@ public sealed interface ModelArg {
         };
         if (harness instanceof Fake) Fake.check();
         if (harness instanceof xr.harness.CcSubagent) {
-            throw new UserError("cc-subagent sessions are recorded with xr record, not launched; pick an omp, codex, claude or zcode model");
+            throw new UserError("cc-subagent sessions are recorded with xr record, not launched; pick an omp, codex, claude, zcode or agy (impl only) model");
         }
         return new ForSession(harness, parsed.model());
     }

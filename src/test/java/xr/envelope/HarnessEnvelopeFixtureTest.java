@@ -18,6 +18,7 @@ class HarnessEnvelopeFixtureTest {
             "codex, review, 0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee",
             "omp, impl, omp-session-1",
             "agy, chore, agy-conv-1",
+            "agy, impl, agy-conv-1",
             "zcode, review, zcode-sess-1",
     })
     void firstTurnAsksAndTheResumedTurnIsDone(String harness, String kind, String session) throws Exception {

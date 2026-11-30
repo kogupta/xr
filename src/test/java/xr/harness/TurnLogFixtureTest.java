@@ -75,7 +75,7 @@ class TurnLogFixtureTest {
             assertEquals(name, HarnessName.parse(name.key()));
         }
         assertThrows(xr.cli.UserError.class, () -> HarnessName.parse("gemini"));
-        assertThrows(xr.cli.UserError.class, () -> SessionHarness.named("agy"));
+        assertEquals(new Agy(), SessionHarness.named("agy"));
     }
 
     @Test
@@ -86,6 +86,7 @@ class TurnLogFixtureTest {
         }
         assertEquals(List.of(xr.ide.Ide.STRICT), modesRefused(new Codex()));
         assertEquals(List.of(xr.ide.Ide.REQUIRE, xr.ide.Ide.STRICT), modesRefused(new Zcode()));
+        assertEquals(List.of(xr.ide.Ide.REQUIRE, xr.ide.Ide.STRICT), modesRefused(new Agy()));
     }
 
     static List<xr.ide.Ide> modesRefused(SessionHarness h) {

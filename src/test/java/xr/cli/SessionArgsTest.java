@@ -2,6 +2,7 @@ package xr.cli;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import xr.harness.Agy;
 import xr.harness.Claude;
 import xr.harness.Codex;
 import xr.harness.HarnessName;
@@ -75,7 +76,7 @@ class SessionArgsTest {
         assertThrows(UserError.class, () -> ModelArg.parse("claude:"));
         assertInstanceOf(Omp.class, ModelArg.forSession("openai-codex/gpt-6.1-sol").harness(), "a bare id runs in omp");
         assertInstanceOf(Codex.class, ModelArg.forSession("codex:gpt-6.1-sol").harness());
-        assertThrows(UserError.class, () -> ModelArg.forSession("agy:gemini"), "agy runs chores only");
+        assertInstanceOf(Agy.class, ModelArg.forSession("agy:gemini").harness());
         assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("agy:gemini-3.8-flash-medium").model());
         assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("gemini-3.8-flash-medium").model());
         assertThrows(UserError.class, () -> ModelArg.forChore("claude:opus"));
@@ -179,6 +180,48 @@ class SessionArgsTest {
                 Kind.Name.REVIEW));
         // a chore command has no --thinking or --ide flag at all
         assertThrows(UserError.class, () -> Flags.parse(List.of("--thinking", "high"), "model", "project", "title", "max-time"));
+    }
+
+    @Test
+    void agyLaunchRefusalsRecordNoSession(@TempDir Path home) throws Exception {
+        var xr = new XrProcess(home);
+        var brief = Files.writeString(home.resolve("b.md"), "brief");
+        var base = List.of("--model", "agy:gemini-4-neon", "--thinking", "medium", "--project", project.toString());
+        for (var verb : List.of("start", "plan")) {
+            var result = xr.run(concat(List.of(verb), concat(base, brief.toString())));
+            assertEquals(2, result.exit(), result.err());
+            assertTrue(result.err().contains("agy runs implementation sessions and chores"), result.err());
+        }
+        var full = xr.run(concat(List.of("impl"), concat(base, "--access", "full", brief.toString())));
+        assertEquals(2, full.exit(), full.err());
+        assertTrue(full.err().contains("--access full is not supported by agy"), full.err());
+        for (var mode : List.of("require", "strict")) {
+            var result = xr.run(concat(List.of("impl"), concat(base, "--ide", mode, brief.toString())));
+            assertEquals(2, result.exit(), result.err());
+            assertTrue(result.err().contains("the agy harness has no IDE facade wiring yet"), result.err());
+        }
+        var log = xr.state().resolve("reviews.jsonl");
+        assertTrue(!Files.exists(log) || Files.readString(log).isBlank(), "no session was recorded");
+        assertFalse(Files.exists(xr.state().resolve("runs")), "no run directory was created");
+        var parsed = SessionArgs.Start.parse(session(concat(base, brief.toString())), Kind.Name.IMPL);
+        assertEquals(new Kind.Impl(new Agy(), Ide.AUTO), parsed.kind());
+    }
+
+    @Test
+    void agyModelsListsSessionLevelsAndKeepsRawChoreIds(@TempDir Path home) throws Exception {
+        var cache = Files.createDirectories(home.resolve("cache/xr"));
+        Files.writeString(cache.resolve("models-agy.json"), """
+                [{"id":"gemini-4-neon-low","thinking":[]},{"id":"gemini-4-neon-medium","thinking":[]},
+                 {"id":"gemini-pro-orchestrator","thinking":[]}]
+                """);
+        var xr = new XrProcess(home);
+        var env = java.util.Map.of("XDG_CACHE_HOME", home.resolve("cache").toString());
+        var models = xr.run(env, "", "models", "--harness", "agy");
+        assertEquals(0, models.exit(), models.err());
+        assertEquals("gemini-4-neon  thinking: low,medium\n", models.out());
+        var raw = xr.run(env, "", "agy-models");
+        assertEquals(0, raw.exit(), raw.err());
+        assertEquals("gemini-4-neon-low\ngemini-4-neon-medium\ngemini-pro-orchestrator\n", raw.out());
     }
 
     @Test

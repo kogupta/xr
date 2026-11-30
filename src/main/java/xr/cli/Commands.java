@@ -74,17 +74,19 @@ public final class Commands {
 
     private static final String USAGE = """
                 usage:
-                  xr models [--harness omp|codex|claude|zcode] [--refresh]   model list with thinking levels (omp: cached 30 days;
-                                             codex: ~/.codex cache; claude: fixed; zcode: the zcode-cli catalog, cached like omp); --refresh reloads
+                  xr models [--harness omp|codex|claude|zcode|agy] [--refresh]   model list with thinking levels (omp: cached 30 days;
+                                             codex: ~/.codex cache; claude: fixed; zcode/agy: CLI catalogs, cached like omp); --refresh reloads
                   xr start --model [omp:<provider/id> | codex:<id> | claude:<alias> | zcode:<provider/id>] --thinking <level> --project <abs dir>
                            [--title <t>] [--add-dir <abs dir>[,<abs dir>...]] [--max-time 45m] <brief.md | ->
                            [--ide auto|require|strict|off]  auto (default): IDE tools when the project's .mcp.json has an
                                                      idea-facade4j entry and IntelliJ is ready, else a warning;
                                                      require: fail when IntelliJ is not ready; off: no IDE tools;
                                                      strict: require, and no built-in search (omp: no bash, grep, glob;
-                                                     claude: no Grep, Glob). zcode takes no ide yet: require/strict refuse,
+                                                     claude: no Grep, Glob). zcode/agy take no ide yet: require/strict refuse,
                                                      auto runs without. codex takes no strict: its shell reads files
                   xr impl  (same flags as start; --max-time defaults to 90m) [--access edit|full]
+                           --model [omp:<provider/id> | codex:<id> | claude:<alias> | zcode:<provider/id> | agy:<base>]
+                           agy runs implementation sessions and chores; start/plan and --access full refuse agy
                            an implementation session: may edit the project, never commits; a claude impl brief needs
                            a "## Build" section with the build and test command. --access full (kept for every later turn):
                            may run any command, commit and merge into the current branch, never push, switch branches or rewrite
@@ -159,7 +161,7 @@ public final class Commands {
         catalog.models().forEach(m -> IO.println(m.id() + "  thinking: " + String.join(",", m.thinking().stream().map(Effort::key).toList())));
     }
 
-    /// A review, impl or plan session in omp, codex, claude or zcode (see [Kind]).
+    /// An agent session in omp, codex, claude or zcode, or an impl session in agy (see [Kind]).
     public static int start(Flags typed, Kind.Name name) throws IOException, InterruptedException {
         var opts = Turns.Options.parse(typed);
         // a retried request gets its first receipt before any check of the model, the project or IntelliJ

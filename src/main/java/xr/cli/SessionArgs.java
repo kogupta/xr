@@ -26,6 +26,7 @@ public final class SessionArgs {
 
         public static Start parse(Flags f, Kind.Name name) {
             var asked = ModelArg.forSession(f.required("model", "pick one from `xr models`"));
+            if (asked.harness() instanceof Agy && name != Kind.Name.IMPL) throw new UserError("agy runs implementation sessions and chores");
             var thinking = Effort.parse(f.required("thinking", "pick a level listed for the model in `xr models`"));
             var project = Args.projectDir(f, "absolute path of the repo to work in");
             if (f.positional().size() != 1) {

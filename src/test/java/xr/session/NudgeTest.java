@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import xr.harness.Agy;
 import xr.harness.Omp;
 import xr.ide.Ide;
 import xr.plan.PlanSpec;
@@ -29,6 +30,17 @@ class NudgeTest {
         var verdictKind = kind.expect() == xr.envelope.Envelope.Expect.VERDICT;
         assertEquals(verdictKind, nudge.contains("`verdict` holds the verdict"), nudge);
         assertEquals(!verdictKind, nudge.contains("report.files_modified"), nudge);
+    }
+
+    @Test
+    void agyImplUsesTheImplementationEnvelopeNudge(@TempDir Path run) throws Exception {
+        var kind = new Kind.Impl(new Agy(), Ide.AUTO);
+        Runner.writeRunConfig(run, Path.of("/repo"), kind, false);
+        var nudge = Files.readString(run.resolve("nudge.md"));
+        assertFalse(nudge.contains("{{"), nudge);
+        assertTrue(nudge.contains("Never commit"), nudge);
+        assertTrue(nudge.contains("report.files_modified"), nudge);
+        assertTrue(nudge.contains("fenced json block"), nudge);
     }
 
     @Test

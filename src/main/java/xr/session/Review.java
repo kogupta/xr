@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
-/// One session and its turns: a review, impl or plan session in omp, codex, claude or zcode, or a chore in agy. `session` is the harness's session id, known after the first turn ends. [xr.state.History] folds it from the event log.
+/// One session and its turns: a review, impl or plan session in omp, codex, claude or zcode, or an impl session or chore in agy. `session` is the harness's session id, known after the first turn ends. [xr.state.History] folds it from the event log.
 public record Review(ReviewId id, Kind kind, String model, Path project, List<Path> addDirs, String title, Path runDir, Optional<SessionId> session,
                      List<Turn> turns) {
     /// The latest turn, which every launch waits for: a session runs one turn at a time.

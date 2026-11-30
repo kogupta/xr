@@ -1,12 +1,14 @@
 # xr
 
-xr drives resumable code reviews, plan reviews and implementation sessions through omp, Codex, Claude or zcode, plus mechanically verified chores through agy. Each session has its own run directory, saved prompts and per-turn JSON event logs. Follow-up questions resume the same conversation. Every turn runs as a transient systemd user unit and ends with one JSON envelope, so an orchestrator can launch turns detached, wait for them, and answer a worker's questions. The skill that tells an agent when to use xr lives in the sibling dotfiles repository at `dotfiles/home_dir/.agents/skills/xr`.
+xr drives resumable code reviews, plan reviews and implementation sessions through omp, Codex, Claude or zcode, plus implementation sessions and mechanically verified chores through agy. Each session has its own run directory, saved prompts and per-turn JSON event logs. Follow-up questions resume the same conversation. Every turn runs as a transient systemd user unit and ends with one JSON envelope, so an orchestrator can launch turns detached, wait for them, and answer a worker's questions. The skill that tells an agent when to use xr lives in the sibling dotfiles repository at `dotfiles/home_dir/.agents/skills/xr`.
 
 The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) headlessly, the way zcode-cli does: model and thinking level ride a per-run snapshot of the personal provider config, reviews run with Edit/Write disallowed, and auth is the credential store shared with the ZCode desktop app (zcode sessions also appear in the desktop session history). It has no IDE facade wiring yet: `--ide require`/`strict` refuse, `auto` runs without IDE tools. Reviews run in the runtime's default permissive mode with Edit/Write denied via `--disallowed-tools`; git writes are forbidden by the nudge, not by tool permissions — claude's deny rules and codex's read-only sandbox are stricter.
 
+The agy harness supports `xr impl --model agy:gemini-4-neon --thinking medium` and `agy:gemini-4-hydrogen --thinking high`. The session catalog groups effort-suffixed ids into base models and thinking levels; ids without an effort suffix remain available to chores only. agy refuses reviews, plan reviews, `--access full`, and `--ide require`/`strict`; `--ide auto` runs without IDE tools. Its first prompt starts with the nudge, its envelope comes from the last fenced JSON block, and follow-ups use `--conversation <id>`. Detached launches, wait, ask, reply, cancel and recover use the same session lifecycle as the other harnesses.
+
 ## Commands
 
-- `xr models --harness omp|codex|claude|zcode`: list models and thinking levels before choosing them.
+- `xr models --harness omp|codex|claude|zcode|agy`: list models and thinking levels before choosing them.
 - `xr start --model <harness:model> --thinking <level> --project <abs dir> <brief.md>`: start a code review.
 - `xr impl [--access edit|full]`: the same session flags, with editing allowed. With `--access edit` (the default) the session instructions forbid commits; with `--access full` the session may run any command and commit on the current branch (below).
 - `xr plan`: review a plan with structured verdicts and finding dispositions (below).
@@ -175,7 +177,7 @@ Invocations other than `run-turn` record one line on completion or `exit: "termi
 
 ## Plan review
 
-`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself. Each turn that ends done carries a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. A turn may also ask questions (exit 10), which `xr reply` answers without dispositions. agy runs chores only, so `start`, `impl` and `plan` refuse an `agy:` model.
+`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself. Each turn that ends done carries a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. A turn may also ask questions (exit 10), which `xr reply` answers without dispositions. agy runs implementation sessions and chores, so `start` and `plan` refuse an `agy:` model.
 
 A plan review runs until the reviewer agrees or blocks; there is no round limit. After a REVISE, xr prints the open finding ids and the next `xr ask` command. Answer with `xr ask <id> @file`, where the file has a `## Dispositions` section with one line per open finding:
 

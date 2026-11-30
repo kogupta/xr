@@ -11,7 +11,7 @@ import java.util.Map;
 
 // ---------------------------------------------------------------- harnesses
 
-/// The CLI that runs a turn: omp, codex, claude or zcode for agent sessions ([SessionHarness]), agy for chores ([ChoreHarness]); [Fake] runs either in tests.
+/// The CLI that runs a turn: omp, codex, claude or zcode for agent sessions ([SessionHarness]), agy for impl sessions and chores ([ChoreHarness]); [Fake] runs either in tests.
 public sealed interface Harness permits SessionHarness, ChoreHarness {
     /// "omp" | "agy" | "codex" | "claude" | "zcode", used in state and lock file names
     String name();

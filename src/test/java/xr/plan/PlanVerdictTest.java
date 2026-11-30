@@ -19,7 +19,7 @@ class PlanVerdictTest {
         return Files.readString(Path.of(PlanVerdictTest.class.getResource("/fixtures/verdict/" + name).toURI()));
     }
 
-    /// The cases README.md names for `xr verdict-check`: one per exit code.
+    /// One fixture per exit code.
     @ParameterizedTest
     @CsvSource({
             "agree.md, OK, 0",

@@ -131,8 +131,7 @@ class SessionArgsTest {
             assertTrue(r.err().contains("unknown flag --access"), r.err());
         }
         for (var args : List.of(List.of("chore", "--project", project.toString(), "--access", "full", brief.toString()),
-                List.of("ask", "r1", "msg", "--access", "full"),
-                List.of("committee", "--profiles", "a,b", "--project", project.toString(), "--access", "full", brief.toString()))) {
+                List.of("ask", "r1", "msg", "--access", "full"))) {
             var r = xr.run(args.toArray(String[]::new));
             assertEquals(2, r.exit(), args + ": " + r.err());
             assertTrue(r.err().contains("unknown flag --access"), r.err());
@@ -140,6 +139,14 @@ class SessionArgsTest {
         var strict = xr.run(concat(List.of("impl"), concat(model, "--ide", "strict", brief.toString())));
         assertEquals(2, strict.exit(), strict.err());
         assertTrue(strict.err().contains("--access full needs the shell"), strict.err());
+    }
+
+    @Test
+    void removedCommandsAndWaitFlagAreUsageErrors(@TempDir Path home) throws Exception {
+        var xr = new XrProcess(home);
+        assertEquals(2, xr.run("comm" + "ittee").exit());
+        assertEquals(2, xr.run("verdict" + "-check").exit());
+        assertEquals(2, xr.run("wait", "x", "--sta" + "ll", "1m").exit());
     }
 
     @Test

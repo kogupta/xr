@@ -224,9 +224,9 @@ public final class Turns {
         return review.latest().thinking().orElseThrow(() -> new UserError("the last turn of " + review.id() + " has no thinking level"));
     }
 
-    /// `xr wait <target>... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]`.
+    /// `xr wait <target>... [--for end|attention] [--any|--all] [--timeout 45m] [--json]`.
     public static int wait(Flags f) throws IOException, InterruptedException {
-        if (f.positional().isEmpty()) throw new UserError("usage: xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]");
+        if (f.positional().isEmpty()) throw new UserError("usage: xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--json]");
         if (f.get("any").isPresent() && f.get("all").isPresent()) throw new UserError("--any and --all exclude each other");
         var mode = switch (f.get("for").orElse("attention")) {
             case "end" -> Waiter.For.END;
@@ -234,7 +234,7 @@ public final class Turns {
             default -> throw new UserError("--for takes end or attention");
         };
         var timeout = f.get("timeout").map(Args::maxTime);
-        var stall = f.get("stall").map(Args::maxTime).orElse(Waiter.STALL);
+        var stall = Waiter.STALL;
         var h = Reviews.history();
         var targets = new ArrayList<Waiter.Target>();
         for (var arg : f.positional()) {

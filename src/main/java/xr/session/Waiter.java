@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 public final class Waiter {
     static final Duration TICK = Duration.ofSeconds(5);
 
-    /// The default stall window; `--stall` and XR_STALL_S change it.
+    /// The default stall window; XR_STALL_S changes it.
     public static final Duration STALL = Runner.seconds("XR_STALL_S").orElse(Duration.ofMinutes(10));
 
     /// `end`: only a terminal turn settles a target, a stall is reported once on stderr. `attention` (the default): a stalled turn settles it too.

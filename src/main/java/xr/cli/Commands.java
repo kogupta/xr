@@ -19,9 +19,7 @@ import xr.plan.Calibration;
 import xr.plan.Disposition;
 import xr.plan.FindingId;
 import xr.plan.Outcome;
-import xr.plan.MalformedVerdict;
 import xr.plan.PlanSpec;
-import xr.plan.PlanVerdict;
 import xr.session.Attention;
 import xr.session.Kind;
 import xr.session.Launcher;
@@ -99,14 +97,10 @@ public final class Commands {
                            Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 1 run failed.
                            Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
                            finding: `F1: accepted|rejected|superseded - <reason>`
-                  xr verdict-check <file>                    the verdict of a saved final answer (exit 0, 3, 4 or 5)
                   xr envelope-check <file | -> --kind plan|review|impl|chore   a saved final answer (or stdin) against the envelope rules (exit 0 or 5)
                   xr profiles [--json]                       the named model+thinking bundles of ~/.config/xr/profiles.json, with xr calib's
                                              figures for each profile's model; --profile <name> on start, impl, plan, chore and ask
                                              stands for its --model and --thinking (a typed --model or --thinking with it is an error)
-                  xr committee --profiles <a>,<b> --project <abs dir> [--plan <abs file>] [--title <t>] <brief.md | ->
-                                             the same review on two profiles, then one cross-rebuttal round each; prints both final
-                                             verdicts; exit 0 when both AGREE, else the first non-zero code (3 REVISE, 4 BLOCKED, ...)
                   xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir>
                            [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->
                                              a Claude Code subagent's final report as a session of one ended turn (exit as wait)
@@ -123,7 +117,7 @@ public final class Commands {
                                               a review stays a review, an impl session stays an impl session, a plan stays a plan);
                                              plan and review asks need a ## Dispositions line per open finding
                   xr reply <id> [--turn N] Q1="answer" Q2=@file   answer every open question of the latest turn; resumes the session
-                  xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]
+                  xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--json]
                                              block until the turns settle; exit codes as below
                   xr cancel <id>                             stop the latest turn's unit (exit 12 once cancelled)
                   xr recover [--finish <id> | --resume <id>]   record lost turns and list what to continue; --finish records the end
@@ -285,13 +279,6 @@ public final class Commands {
 
     /// `xr ask [<id>] <message | @file>`: the next turn of a session whose latest turn is terminal. A turn that asked questions is answered with `xr reply`, not `ask`.
     public static int ask(Flags f) throws IOException, InterruptedException {
-        return ask(f, Optional.empty());
-    }
-
-    /// A committee's cross-rebuttal turn, asked after turn `after` of the session: refused when the session has moved past that turn, and its message carries no dispositions, so the reviewer's open findings stay undisposed until its final verdict restates or drops them.
-    record Rebuttal(TurnNo after) {}
-
-    static int ask(Flags f, Optional<Rebuttal> rebuttal) throws IOException, InterruptedException {
         var opts = Turns.Options.parse(f);
         // the replay comes before parsing, which checks --add-dir directories that may be gone since the first launch
         var pos = f.positional();
@@ -316,10 +303,6 @@ public final class Commands {
         var navMode = nav;
         return Turns.launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
             var review = h.find(id);
-            var at = review.latest().n();
-            rebuttal.filter(rb -> !rb.after().equals(at)).ifPresent(rb -> {
-                throw new UserError(id + " is at turn " + at + ", not the committee's turn " + rb.after() + "; another ask moved it on");
-            });
             Turns.refuseOpenQuestions(h, review);
             if (review.session().isEmpty()) {
                 throw new UserError("review " + id + " has no session id yet (its first turn failed before the harness reported one); see xr recover --resume " + id);
@@ -336,7 +319,7 @@ public final class Commands {
                 case SessionArgs.Ask.Turn.Chore c -> new Launcher.Prepared(new TurnSpec.Chore(review, n, Turns.framed(Turns.MessageKind.FOLLOW_UP, id, latest, message), maxTime),
                         List.of(), List.of());
                 case SessionArgs.Ask.Turn.Agent(var kind, var askedThinking) -> {
-                    var dispositions = rebuttal.isPresent() ? List.<Disposition>of() : switch (kind) {
+                    var dispositions = switch (kind) {
                         case Kind.Review r -> reviewDispositions(h, review, message);
                         case Kind.Plan p -> planDispositions(h, review, p.spec(), message);
                         case Kind.Impl i -> List.<Disposition>of();
@@ -533,24 +516,6 @@ public final class Commands {
             IO.println(e.status().key() + "  " + e.summary());
             return ExitCode.OK.code;
         } catch (MalformedEnvelope e) {
-            IO.println("MALFORMED  " + e.getMessage());
-            return ExitCode.MALFORMED.code;
-        }
-    }
-
-    /// `xr verdict-check <file>`: the verdict of a saved final answer, read the way `xr plan` reads one. Exit 0, 3, 4 or 5.
-    public static int verdictCheck(Flags f) throws IOException {
-        if (f.positional().size() != 1) throw new UserError("verdict-check takes one file");
-        var path = Path.of(f.positional().getFirst());
-        if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
-        try {
-            var verdict = PlanVerdict.parse(Files.readString(path));
-            IO.println(PlanVerdict.label(verdict) + "  " + verdict.summary());
-            for (var finding : PlanVerdict.findingsOf(verdict)) {
-                IO.println("  " + finding.id() + " " + finding.severity().key() + ": " + finding.claim());
-            }
-            return PlanVerdict.exitCode(verdict).code;
-        } catch (MalformedVerdict e) {
             IO.println("MALFORMED  " + e.getMessage());
             return ExitCode.MALFORMED.code;
         }

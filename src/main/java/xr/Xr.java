@@ -1,6 +1,5 @@
 package xr;
 
-import xr.cli.Committee;
 import xr.cli.ExitCode;
 import xr.cli.Flags;
 import xr.cli.Frictions;
@@ -56,7 +55,6 @@ public final class Xr {
                 case "impl" -> { return start(Flags.parse(rest, SESSION_FLAGS, "access"), Kind.Name.IMPL); }
                 case "plan" -> { return start(Flags.parse(rest, SESSION_FLAGS, "plan"), Kind.Name.PLAN); }
                 case "chore" -> { return chore(Flags.parse(rest, "model", "profile", "project", "title", "max-time", "detach", "json", "idem")); }
-                case "committee" -> { return Committee.run(Flags.parse(rest, "profiles", "project", "plan", "title", "add-dir", "max-time", "ide")); }
                 case "tail" -> tail(Flags.parse(rest, "limit"));
                 case "template" -> {
                     if (rest.isEmpty()) {
@@ -72,7 +70,7 @@ public final class Xr {
                 }
                 case "ask" -> { return ask(Flags.parse(rest, "thinking", "profile", "add-dir", "max-time", "ide", "detach", "json", "idem", "reset-breaker")); }
                 case "reply" -> { return Turns.reply(Flags.parse(rest, "turn", "max-time", "detach", "json", "idem", "reset-breaker")); }
-                case "wait" -> { return Turns.wait(Flags.parse(rest, "for", "any", "all", "timeout", "stall", "json")); }
+                case "wait" -> { return Turns.wait(Flags.parse(rest, "for", "any", "all", "timeout", "json")); }
                 case "cancel" -> { return Turns.cancel(Flags.parse(rest)); }
                 case "recover" -> { return Turns.recover(Flags.parse(rest, "finish", "resume", "max-time", "detach", "json", "idem", "reset-breaker")); }
                 case "run-turn" -> { return Turns.runTurn(Flags.parse(rest)); }
@@ -81,7 +79,6 @@ public final class Xr {
                 case "list" -> list(Flags.parse(rest, "json", "orchestrator", "owner", "attention"));
                 case "transfer" -> xr.state.Ownership.command(Flags.parse(rest, "transfer", "owner", "generation", "to", "lineage"));
                 case "record" -> { return Record.record(Flags.parse(rest, "harness", "model", "thinking", "kind", "title", "project", "plan", "agent")); }
-                case "verdict-check" -> { return verdictCheck(Flags.parse(rest)); }
                 case "envelope-check" -> { return envelopeCheck(Flags.parse(rest, "kind")); }
                 case "label" -> label(Flags.parse(rest, "source"));
                 case "calib" -> calib(Flags.parse(rest, "outcome"));

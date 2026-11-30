@@ -13,16 +13,15 @@ The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) 
 - `xr chore --project <abs git dir> <brief.md>`: run an agy chore; the brief must declare `## Files` and a fenced shell command under `## Acceptance`. xr checks changed-file scope, unchanged HEAD/branch and acceptance after every turn that ends done.
 - `xr ask <id> <message | @file>`: continue a session whose latest turn is terminal.
 - `xr reply <id> [--turn N] Q1="..." Q2=@file`: answer the questions the latest turn asked, and resume the session with the answers.
-- `xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--stall 10m] [--json]`: block until turns settle.
+- `xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--json]`: block until turns settle.
 - `xr cancel <id>`: stop the latest turn.
 - `xr recover [--finish <id> | --resume <id>]`: record lost turns and list what to continue; finish or resume one.
 - `xr list [--json [--orchestrator <claude session id>] [--owner <owner>] [--attention]]`, `xr status <id>`, `xr result <id>` and `xr tail <id> [--limit N]`: inspect sessions and their output.
 - `xr profiles [--json]`: the named model and thinking bundles, with what `xr calib` knows of each (below); `--profile <name>` on `start`, `impl`, `plan`, `chore` and `ask` stands for `--model` and `--thinking`.
-- `xr committee --profiles <a>,<b> --project <abs dir> [--plan <abs file>] <brief.md>`: the same review on two profiles, then one cross-rebuttal round each.
 - `xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir> <report | ->`: record a Claude Code subagent's final report as a session.
 - `xr template handoff|advisor [--title <t>] | xr template subagent --kind review|plan|impl [--plan <abs file>] [--title <t>]`: print a brief template.
 - `xr label <id> --source <harness:model> F1=accept:verified` and `xr calib [--outcome <git repo>]`: label review findings and compare reviewers (below).
-- `xr verdict-check <file>` and `xr envelope-check <file | -> --kind plan|review|impl|chore`: check a saved final answer, or one on stdin.
+- `xr envelope-check <file | -> --kind plan|review|impl|chore`: check a saved final answer, or one on stdin.
 - `xr health [--days 7] [--json]`, `xr friction add --kind <k> --detail <text> [--session <id>]` and `xr friction resolve <fingerprint> --commit <sha> [--note <text>]`: what went wrong in and around xr, and the fixes (below).
 
 The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). `ask`, `reply` and `recover --resume` also take `--reset-breaker`. Run `xr` without arguments for the full command syntax.
@@ -56,7 +55,7 @@ A turn's state derives from its events and, while it has no terminal event, its 
 |---|---|
 | launched | the `launch` is recorded; the supervisor has not started the harness yet |
 | running | the harness runs, or the supervisor is post-processing its answer |
-| stalled | running, and the turn log and `.err` have not grown for the stall window (10 minutes; `--stall`, `XR_STALL_S`), counted on the monotonic clock: time the host spends suspended is not idle time |
+| stalled | running, and the turn log and `.err` have not grown for the stall window (10 minutes; `XR_STALL_S`), counted on the monotonic clock: time the host spends suspended is not idle time |
 | ended | `end` is recorded, with status done, question, blocked, failed, malformed, timeout, launch-failed or harness-failed |
 | lost | the unit stopped with no `end`: the supervisor died, or the launcher died between `launch` and `systemd-run` |
 | cancelling | `xr cancel` recorded `cancel`; the unit is stopping |
@@ -125,7 +124,6 @@ A Claude Code subagent is a participant like any harness. `xr template subagent 
 
 `xr template handoff` prints a zero-context brief (task, context, relevant files, current state, what was tried, decisions, acceptance criteria, constraints; investigate-only means do not edit), and `xr template advisor` the analysis-only suffix for an opinion from another model family.
 
-`xr committee --profiles <a>,<b>` launches the same review brief (a plan review with `--plan`) on two profiles, detached, under `--idem` keys of the committee. When both have ended done with REVISE or BLOCKED, each gets the other's verdict as a follow-up for one cross-rebuttal round, which carries no dispositions (a plan reviewer's findings stay open until its final verdict); two AGREE verdicts end it at once. It waits for the turns its own launches reserved, and stops before the rebuttal when another ask has moved either session on. It prints both final verdicts and exits 0 when both are AGREE, else with the first non-zero code in profile order (a turn that did not end done gives its own code, REVISE 3, BLOCKED 4). Two profiles in one harness need two slots, which it checks before launching. It blocks until both rounds end, so run it as a background command.
 
 `xr tail [<id>] [--limit 20]` prints the last tool calls and assistant messages of the latest turn, one line each (`tool  <call>`, `say   <text>`), read by the harness's own parser: claude's stream-json, codex's items, the omp and agy event log; zcode and recorded subagents give their final text.
 
@@ -189,7 +187,6 @@ F2: rejected - the rollback is already covered in section 4
 
 Each resolution is `accepted`, `rejected` or `superseded`, and every line needs a reason. The open findings are those of the last valid verdict that no later dispositions cover, so after a question-and-answer exchange the next `xr ask` needs dispositions only for findings not yet disposed. xr refuses a message with a missing, unknown or duplicate id, or with an empty reason, before any turn starts. An accepted finding with an unchanged plan file prints a warning and is not refused.
 
-`xr verdict-check <file>` reads a saved final answer with the verdict rules and exits 0, 3, 4 or 5. The cases under `src/test/resources/fixtures/verdict` cover each one.
 
 ## Review findings and calibration
 
@@ -223,7 +220,7 @@ Codex gets the facade through `-c mcp_servers.idea-facade4j.*` overrides built f
 
 For every harness, full access relies on the instructions to keep the session off the remote, on its branch and off published history. Claude's deny list is a best-effort backstop that holds exact prefixes only, so forms with global options (`git -C . push`), reordered flags (`git commit -m x --amend`), aliases or scripts escape it; a glob before the subcommand would also match commit messages. The nudge is the guard for every harness.
 
-`--access full` with `--ide strict` is a usage error: strict takes the shell away from omp and leaves the facade as claude's only search, and full access is a shell that runs any command. `start`, `plan`, `chore`, `ask` and `committee` take no `--access` flag. Event logs written before `--access` existed read as `edit`.
+`--access full` with `--ide strict` is a usage error: strict takes the shell away from omp and leaves the facade as claude's only search, and full access is a shell that runs any command. `start`, `plan`, `chore` and `ask` take no `--access` flag. Event logs written before `--access` existed read as `edit`.
 
 ## Dry run
 

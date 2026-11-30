@@ -58,7 +58,23 @@ public final class Commands {
     public static final List<String> SESSION_FLAGS = List.of("model", "thinking", "profile", "project", "title", "add-dir", "max-time", "ide", "detach", "json", "idem");
 
     public static void usage() {
-        System.err.println("""
+        System.err.println(USAGE);
+    }
+
+    public static void usage(String verb) {
+        var lines = new ArrayList<String>();
+        boolean include = false;
+        for (var line : USAGE.lines().toList()) {
+            if (line.startsWith("  xr ")) include = line.startsWith("  xr " + verb + " ");
+            else if (!line.startsWith("    ")) include = false;
+            if (include) lines.add(line);
+        }
+        if (lines.isEmpty()) throw new UserError("unknown command: " + verb);
+        lines.forEach(System.err::println);
+        if (verb.equals("impl")) usage("start");
+    }
+
+    private static final String USAGE = """
                 usage:
                   xr models [--harness omp|codex|claude|zcode] [--refresh]   model list with thinking levels (omp: cached 30 days;
                                              codex: ~/.codex cache; claude: fixed; zcode: the zcode-cli catalog, cached like omp); --refresh reloads
@@ -136,8 +152,7 @@ public final class Commands {
                   xr friction resolve <fingerprint> --commit <sha> [--note <text>]   a fix: health hides the fingerprint until it recurs
                   XR_NO_IDE=1 xr start|impl|ask ...          same as --ide off (docs-only work, no IDE tools)
                   xr facade [--project <abs dir>] <tool> [<json args>]   one IdeaFacade4J call (find, symbol, diagnostics, test, ...)
-                review-id defaults to the most recent review.""");
-    }
+                review-id defaults to the most recent review.""";
 
     public static void models(Flags f) throws IOException, InterruptedException {
         var name = f.get("harness").orElse("omp");
@@ -285,7 +300,7 @@ public final class Commands {
         var replayed = Turns.replayed(idem, opts);
         if (replayed.isPresent()) return replayed.get();
         var asTyped = SessionArgs.Ask.parse(f);
-        var found = Reviews.history().find(asTyped.id());
+        var found = Invocations.resolved(Reviews.history().find(asTyped.id()));
         var args = f.get("profile").isPresent() ? SessionArgs.Ask.parse(Profiles.expandAsk(f, found)) : asTyped;
         var id = found.id();
         var turnKind = args.forKind(found.kind());
@@ -342,6 +357,7 @@ public final class Commands {
         var history = Reviews.history();
         var review = history.find(f.positional().stream().findFirst());
         var turn = review.turns().getLast();
+        Invocations.target(review.id(), turn.n());
         var events = review.harness().parse(review.runDir(), turn.n().value());
         System.out.printf("%-8s %s  %s%n", review.kind().key(), review.id(), review.title());
         System.out.printf("model    %s  thinking=%s%n", review.model(), turn.thinking().map(Effort::key).orElse("-"));
@@ -373,12 +389,14 @@ public final class Commands {
             }
             var verdicts = history.verdicts(review.id());
             if (verdicts.isEmpty()) throw new UserError("review " + review.id() + " has no verdict yet");
+            Invocations.target(review.id(), verdicts.getLast().turn());
             IO.println(EventCodec.render(verdicts.getLast()));
             return;
         }
         var n = f.get("turn").map(Args::turnNumber).orElse(review.turns().getLast().n());
         var turn = review.turns().stream().filter(t -> t.n().equals(n)).findFirst()
                 .orElseThrow(() -> new UserError("no turn " + n + " in review " + review.id()));
+        Invocations.target(review.id(), turn.n());
         var text = review.harness().parse(review.runDir(), n.value()).finalText();
         IO.println(text.isBlank() ? "(no assistant text; turn state=" + turn.stateKey() + ")" : text);
     }
@@ -419,6 +437,7 @@ public final class Commands {
         if (limit < 1) throw new UserError("--limit takes a positive number of lines");
         var review = Reviews.history().find(f.positional().stream().findFirst());
         var turn = review.latest();
+        Invocations.target(review.id(), turn.n());
         var lines = review.harness().digest(review.runDir(), turn.n().value());
         System.out.printf("%s %s turn %d %s  %d step(s)%s%n", review.kind().key(), review.id(), turn.n().value(), turn.stateKey(), lines.size(),
                 lines.size() > limit ? ", the last " + limit : "");
@@ -454,7 +473,7 @@ public final class Commands {
         var source = AgentRef.parse(f.required("source", "the labelling agent as <harness>:<model>, e.g. claude:opus"));
         Reviews.LOG.transaction(tx -> {
             var history = tx.history();
-            var review = history.find(f.positional().stream().findFirst());
+            var review = Invocations.resolved(history.find(f.positional().stream().findFirst()));
             xr.state.Ownership.require(history, review.id());
             var reviewer = history.opening(review.id()).orElseThrow().reviewer();
             Calibration.checkNotSelf(source, reviewer, review.id());

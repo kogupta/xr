@@ -28,6 +28,7 @@ import xr.unit.Units;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -93,6 +94,7 @@ public final class Turns {
     }
 
     static void printReceipt(Launcher.Receipt r, Options opts) {
+        Invocations.target(r.id(), r.turn());
         if (opts.json()) IO.println(Json.write(r.json()));
         else System.err.println("xr: " + r.id() + " turn " + r.turn() + " " + r.state() + (r.replayed() ? " (an earlier launch with this --idem key)" : "") + "  unit "
                 + r.unit() + "  next: " + r.next());
@@ -155,7 +157,7 @@ public final class Turns {
         var idem = opts.idem("reply", f, List.copyOf(answers.values()));
         var replayed = replayed(idem, opts);
         if (replayed.isPresent()) return replayed.get();
-        var found = Reviews.history().find(Optional.of(pos.getFirst()));
+        var found = Invocations.resolved(Reviews.history().find(Optional.of(pos.getFirst())));
         var id = found.id();
         var askedTurn = f.get("turn").map(Args::turnNumber);
         var maxTime = f.get("max-time").map(Args::maxTime);
@@ -234,7 +236,12 @@ public final class Turns {
         var timeout = f.get("timeout").map(Args::maxTime);
         var stall = f.get("stall").map(Args::maxTime).orElse(Waiter.STALL);
         var h = Reviews.history();
-        var targets = f.positional().stream().map(a -> Waiter.Target.parse(a, h)).toList();
+        var targets = new ArrayList<Waiter.Target>();
+        for (var arg : f.positional()) {
+            var target = Waiter.Target.parse(arg, h);
+            Invocations.target(target.id(), target.turn());
+            targets.add(target);
+        }
         var outcome = new Waiter(Reviews.LOG, units(), System.err).await(targets, mode, f.get("all").isPresent(), timeout, stall);
         for (var v : outcome.views()) {
             if (f.get("json").isPresent()) {
@@ -253,7 +260,7 @@ public final class Turns {
     public static int cancel(Flags f) throws IOException, InterruptedException {
         if (f.positional().size() != 1) throw new UserError("usage: xr cancel <id>");
         var units = units();
-        var id = Reviews.history().find(Optional.of(f.positional().getFirst())).id();
+        var id = Invocations.resolved(Reviews.history().find(Optional.of(f.positional().getFirst()))).id();
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
         var target = Reviews.LOG.transaction(tx -> {
             xr.state.Ownership.require(tx.history(), id);
@@ -319,7 +326,7 @@ public final class Turns {
     /// `xr recover --finish <id>`: a lost turn whose supervisor died after the harness exited gets the supervisor's post-processing with the recorded exit code, and its `end`. Without a `harness-exit` xr cannot apply the status precedence, so it refuses; it never finishes a cancelled turn.
     static int finish(String arg) throws IOException, InterruptedException {
         var units = units();
-        var id = Reviews.history().find(Optional.of(arg)).id();
+        var id = Invocations.resolved(Reviews.history().find(Optional.of(arg))).id();
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
         var h = Reviews.LOG.readQuietly();
         var review = h.find(id);
@@ -359,7 +366,7 @@ public final class Turns {
         var replayed = replayed(idem, opts);
         if (replayed.isPresent()) return replayed.get();
         var units = units();
-        var found = Reviews.history().find(Optional.of(arg));
+        var found = Invocations.resolved(Reviews.history().find(Optional.of(arg)));
         var id = found.id();
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
         var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project())) : Optional.<xr.ide.Ide.Nav>empty();

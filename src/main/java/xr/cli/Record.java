@@ -86,6 +86,7 @@ public final class Record {
             return new Recorded(review.id(), n);
         });
         var h = Reviews.LOG.readQuietly();
+        Invocations.target(recorded.id(), recorded.turn());
         var review = h.find(recorded.id());
         // this report's own turn, not whatever a concurrent record of the same agent appended after it
         var turn = review.turns().stream().filter(t -> t.n().equals(recorded.turn())).findFirst().orElseThrow();

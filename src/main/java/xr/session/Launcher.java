@@ -174,6 +174,7 @@ public final class Launcher {
         if (n.isFirst()) xr.state.Ownership.opening(review.id()).ifPresent(events::add);
         events.addAll(prepared.after());
         tx.append(events);
+        xr.cli.Invocations.target(review.id(), n);
         Supervisor.halt("after-launch");
         var started = units.run(systemdRun);
         if (!started.ok()) {

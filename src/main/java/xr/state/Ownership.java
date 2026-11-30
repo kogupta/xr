@@ -63,7 +63,7 @@ public final class Ownership {
         if (transfer.isBlank() || from.isBlank() || to.isBlank() || from.equals(to)) throw new UserError("transfer, owner and distinct successor must be nonempty");
         Reviews.LOG.transaction(tx -> {
             var h = tx.history();
-            var id = h.find(Optional.of(f.positional().getLast())).id();
+            var id = xr.cli.Invocations.resolved(h.find(Optional.of(f.positional().getLast()))).id();
             var previous = current(h, id);
             var matching = h.events().stream().filter(e -> e instanceof Event.Ownership o && o.id().equals(id) && o.transfer().equals(transfer))
                     .map(Event.Ownership.class::cast).toList();

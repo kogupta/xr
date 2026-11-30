@@ -171,7 +171,9 @@ The project is a Maven build (`pom.xml`, Java 27, no runtime dependencies), so `
 
 ## State
 
-State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`, the append-only event log, `friction.jsonl`, the friction log (above), `state.lock`, the one lock every decision and every friction append takes, and `runs/<id>/` with each run's brief, prompts (`turn-<n>-message.md`), turn specs (`turn-<n>-spec.json`), envelopes, turn logs and omp sessions.
+State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`, the append-only event log, `friction.jsonl`, the friction log (above), `invocations.jsonl`, the CLI invocation log (flag names and positional counts, resolved targets, exit and duration, and caller identity; no argument values), `state.lock`, the one lock every decision and every friction append takes, and `runs/<id>/` with each run's brief, prompts (`turn-<n>-message.md`), turn specs (`turn-<n>-spec.json`), envelopes, turn logs and omp sessions.
+
+Invocations other than `run-turn` record one line on completion or `exit: "terminated"` on SIGTERM/SIGINT; SIGKILL cannot run the shutdown hook and leaves no invocation line.
 
 ## Plan review
 

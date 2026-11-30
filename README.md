@@ -24,6 +24,7 @@ The agy harness supports `xr impl --model agy:gemini-4-neon --thinking medium` a
 - `xr template handoff|advisor [--title <t>] | xr template subagent --kind review|plan|impl [--plan <abs file>] [--title <t>]`: print a brief template.
 - `xr label <id> --source <harness:model> F1=accept:verified` and `xr calib [--outcome <git repo>]`: label review findings and compare reviewers (below).
 - `xr envelope-check <file | -> --kind plan|review|impl|chore`: check a saved final answer, or one on stdin.
+- `xr plan-check <file> [--write]`: validate a plan and print its critical path, makespan, cost against budget, parallel waves and per-task earliest start, finish and slack; `--write` replaces or appends `## Schedule`.
 - `xr health [--days 7] [--json]`, `xr friction add --kind <k> --detail <text> [--session <id>]` and `xr friction resolve <fingerprint> --commit <sha> [--note <text>]`: what went wrong in and around xr, and the fixes (below).
 
 The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). `ask`, `reply` and `recover --resume` also take `--reset-breaker`. Run `xr` without arguments for the full command syntax.
@@ -178,6 +179,12 @@ Invocations other than `run-turn` record one line on completion or `exit: "termi
 ## Plan review
 
 `xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself. Each turn that ends done carries a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. A turn may also ask questions (exit 10), which `xr reply` answers without dispositions. agy runs implementation sessions and chores, so `start` and `plan` refuse an `agy:` model.
+
+Every `xr plan` launch and every `xr ask` of a plan session checks the current plan before a model turn; invalid plans exit 2, with no skip flag. `xr record` and `xr template` do not enforce this check. Run `xr plan-check <file> --write` to validate and refresh its generated schedule.
+
+Plans need `## Goal` (non-empty text), `## Checks` (`- C1: acceptance check`, at least one), `## Budget` (one positive cost), `## Tasks` (a markdown table with `Task`, `Cost`, `After`, `Unblocks`, `Work` columns), and `## Not doing` (at least one list item). Headings are case-insensitive; other sections are ignored. Tasks use IDs like `T1`, `After` is `-` or comma-separated task IDs, `Unblocks` is a non-empty comma-separated list of check IDs, and `Work` is non-empty. Every check must have a task; IDs must be unique and dependencies acyclic. Costs are positive decimals with `m`, `h` or `d` units (`1d = 8h`) that resolve to whole minutes; total task cost cannot exceed budget. See [the plan-check plan](docs/plans/plan-check.md).
+
+Scheduling uses the critical path method with unlimited workers. Slack is the delay allowed without increasing makespan; a critical path is one longest task chain. Wave 0 contains tasks without predecessors, and each later wave is one beyond its deepest predecessor; tasks in a wave can run in parallel. Generated `## Schedule` content is never validation input. The checker judges structure, not whether work actually serves the goal.
 
 A plan review runs until the reviewer agrees or blocks; there is no round limit. After a REVISE, xr prints the open finding ids and the next `xr ask` command. Answer with `xr ask <id> @file`, where the file has a `## Dispositions` section with one line per open finding:
 

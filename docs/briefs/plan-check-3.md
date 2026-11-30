@@ -1,0 +1,3 @@
+# xr plan-check: review round 2 fix
+
+F3 (confirmed): `writeSchedule` recognises only ``` fences and toggles on any ``` line, while `sections` recognises ``` and ~~~ fences with marker length. A plan whose Goal holds `~~~markdown` / `## Schedule` / `keep` / `~~~` validates, and `--write` then replaces that fenced example as if it were the real `## Schedule`. Required: one fence recogniser shared by `sections` and `writeSchedule`, and a regression test showing `--write` keeps that Goal byte for byte and appends the real Schedule. Change `PlanCheck.java` and `PlanCheckTest.java` only. Same constraints as before: no commits, no build, minimal diff.

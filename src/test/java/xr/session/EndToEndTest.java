@@ -206,7 +206,7 @@ class EndToEndTest {
 
     @Test
     void planQuestionReplyReviseThenAskNeedsOnlyUndisposedFindings() throws Exception {
-        var plan = Files.writeString(home.resolve("PLAN.md"), "1. do it\n");
+        var plan = Files.writeString(home.resolve("PLAN.md"), "1. do it\n" + Files.readString(Path.of("docs/plans/plan-check.md")));
         var revise = """
                 {"status":"done","summary":"two gaps","verdict":{"verdict":"REVISE","summary":"gaps","findings":[\
                 {"id":"F1","severity":"major","claim":"c1","evidence":"PLAN.md:1 `do it`","required_change":"r1"},\

@@ -25,7 +25,7 @@ import static xr.cli.Commands.*;
 public final class Xr {
     /// Dispatch verbs and help spellings safe to record in the invocation log.
     public static final List<String> VERBS = List.of("models", "preflight", "facade", "start", "impl", "plan", "chore", "tail", "template", "profiles",
-            "agy-models", "ask", "reply", "wait", "cancel", "recover", "run-turn", "status", "result", "list", "transfer", "record", "envelope-check",
+            "agy-models", "ask", "reply", "wait", "cancel", "recover", "run-turn", "status", "result", "list", "transfer", "record", "envelope-check", "plan-check",
             "label", "calib", "friction", "health", "help", "--help", "-h");
 
     public static void main(String[] args) throws Exception {
@@ -85,6 +85,7 @@ public final class Xr {
                 case "transfer" -> xr.state.Ownership.command(Flags.parse(rest, "transfer", "owner", "generation", "to", "lineage"));
                 case "record" -> { return Record.record(Flags.parse(rest, "harness", "model", "thinking", "kind", "title", "project", "plan", "agent")); }
                 case "envelope-check" -> { return envelopeCheck(Flags.parse(rest, "kind")); }
+                case "plan-check" -> { return planCheck(Flags.parse(rest, "write")); }
                 case "label" -> label(Flags.parse(rest, "source"));
                 case "calib" -> calib(Flags.parse(rest, "outcome"));
                 case "friction" -> { return Frictions.friction(rest); }

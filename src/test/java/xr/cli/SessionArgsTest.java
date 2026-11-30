@@ -152,7 +152,7 @@ class SessionArgsTest {
 
     @Test
     void aPlanReadsItsPlanFileAndAddsItsDirectory(@TempDir Path elsewhere) throws IOException {
-        var planFile = Files.writeString(elsewhere.resolve("PLAN.md"), "plan");
+        var planFile = Files.writeString(elsewhere.resolve("PLAN.md"), Files.readString(Path.of("docs/plans/plan-check.md")));
         var a = SessionArgs.Start.parse(session("--model", "claude:opus", "--thinking", "high", "--project", project.toString(), "--plan", planFile.toString(),
                 "b.md"), Kind.Name.PLAN);
         assertEquals(new Kind.Plan(new Claude(), Ide.AUTO, new PlanSpec(planFile)), a.kind());

@@ -20,6 +20,7 @@ import xr.plan.Disposition;
 import xr.plan.FindingId;
 import xr.plan.Outcome;
 import xr.plan.PlanSpec;
+import xr.plan.PlanCheck;
 import xr.session.Attention;
 import xr.session.Kind;
 import xr.session.Launcher;
@@ -99,6 +100,9 @@ public final class Commands {
                            Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 1 run failed.
                            Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
                            finding: `F1: accepted|rejected|superseded - <reason>`
+                           Launches and plan-session asks refuse plans that fail plan-check; no skip flag.
+                  xr plan-check <file> [--write]             validate a plan and print its CPM schedule (exit 0 or 2);
+                                             --write replaces or appends ## Schedule without changing other sections
                   xr envelope-check <file | -> --kind plan|review|impl|chore   a saved final answer (or stdin) against the envelope rules (exit 0 or 5)
                   xr profiles [--json]                       the named model+thinking bundles of ~/.config/xr/profiles.json, with xr calib's
                                              figures for each profile's model; --profile <name> on start, impl, plan, chore and ask
@@ -494,6 +498,24 @@ public final class Commands {
         IO.println("evidence: findings whose cited path:line exists and quote matches / findings with a citation (checked when recorded).");
         IO.println("orch: the orchestrator's dispositions, not independent. indep: labels with basis verified or outcome from another model,");
         IO.println("  plus accepted findings whose cited lines a later commit changed (--outcome <git repo>). Label: xr label <id> --source <harness:model> F1=accept:verified.");
+    }
+
+    public static int planCheck(Flags f) throws IOException {
+        if (f.positional().size() != 1) throw new UserError("plan-check takes one file");
+        var path = Path.of(f.positional().getFirst());
+        if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
+        var text = Files.readString(path);
+        return switch (PlanCheck.check(text)) {
+            case PlanCheck.Result.Invalid(var errors) -> {
+                errors.forEach(System.out::println);
+                yield ExitCode.USAGE.code;
+            }
+            case PlanCheck.Result.Valid valid -> {
+                IO.print(PlanCheck.report(valid));
+                if (f.get("write").isPresent()) Files.writeString(path, PlanCheck.writeSchedule(text, valid));
+                yield ExitCode.OK.code;
+            }
+        };
     }
 
     /// `xr envelope-check <file | -> --kind plan|review|impl|chore`: a saved final answer (or stdin) read with the envelope rules of that kind. Exit 0 valid, 5 malformed.

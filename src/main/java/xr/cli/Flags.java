@@ -8,7 +8,7 @@ import java.util.Optional;
 
 public record Flags(Map<String, String> named, List<String> positional) {
     /// Flags that take no value: their presence is the value "true".
-    static final List<String> SWITCHES = List.of("json", "refresh", "detach", "reset-breaker", "any", "all", "attention");
+    static final List<String> SWITCHES = List.of("json", "refresh", "detach", "reset-breaker", "any", "all", "attention", "write");
 
     /// Help tokens used as flag values are data, just as in read().
     public static boolean helpRequested(List<String> args) {

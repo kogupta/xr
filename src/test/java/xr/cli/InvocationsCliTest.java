@@ -75,6 +75,19 @@ class InvocationsCliTest {
     }
 
     @Test
+    void unknownVerbsNeverLogTheArgument() throws Exception {
+        var xr = new XrProcess(home);
+        for (var argument : List.of("/some/path.md", "--project=/p")) {
+            var r = xr.run(argument);
+            assertEquals(2, r.exit(), r.err());
+        }
+        var all = lines(xr);
+        assertEquals(List.of("unknown", "unknown"), all.stream().map(l -> l.str("verb")).toList());
+        var text = Files.readString(xr.state().resolve("invocations.jsonl"));
+        for (var part : List.of("/some", "path.md", "--project", "/p")) assertFalse(text.contains(part), text);
+    }
+
+    @Test
     void aRecordedSessionLogsTheCreatedIdAndTurn() throws Exception {
         var xr = new XrProcess(home);
         var r = xr.run(Map.of(), "private report text", "record", "--harness", "cc-subagent", "--model", "m", "--thinking", "low",

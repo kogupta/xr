@@ -1,5 +1,6 @@
 package xr.cli;
 
+import xr.Xr;
 import xr.json.Json;
 import xr.session.Review;
 import xr.session.Reviews;
@@ -29,7 +30,7 @@ public final class Invocations {
     private boolean written;
 
     private Invocations(String[] args) {
-        verb = args.length == 0 ? "" : args[0];
+        verb = args.length == 0 ? "" : Xr.VERBS.contains(args[0]) ? args[0] : "unknown";
         for (int i = 1; i < args.length; i++) {
             var arg = args[i];
             if (arg.equals("-h")) flags.add("h");

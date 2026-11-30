@@ -10,6 +10,17 @@ public record Flags(Map<String, String> named, List<String> positional) {
     /// Flags that take no value: their presence is the value "true".
     static final List<String> SWITCHES = List.of("json", "refresh", "detach", "reset-breaker", "any", "all", "attention");
 
+    /// Help tokens used as flag values are data, just as in read().
+    public static boolean helpRequested(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            var arg = args.get(i);
+            if (arg.equals("--help") || arg.equals("-h")) return true;
+            if (arg.startsWith("--") && arg.length() > 2 && arg.indexOf('=') < 0
+                    && !SWITCHES.contains(arg.substring(2)) && i + 1 < args.size()) i++;
+        }
+        return false;
+    }
+
     /// `allowed` are the flags this command takes; any other `--flag` is an error, so a typo never passes as an unused flag.
     public static Flags parse(List<String> args, String... allowed) {
         return parse(args, List.of(), allowed);

@@ -61,6 +61,18 @@ class HelpCliTest {
     }
 
     @Test
+    void helpTokensAsFlagValuesAreData() throws Exception {
+        var xr = new XrProcess(home);
+        for (var detail : List.of("-h", "--help")) {
+            var r = xr.run("friction", "add", "--kind", "cli-usage", "--detail", detail);
+            assertEquals(0, r.exit(), r.err());
+            assertTrue(r.out().startsWith("recorded "), r.out());
+            assertFalse(r.err().contains("  xr friction "), r.err());
+        }
+        assertEquals(List.of("-h", "--help"), FrictionLog.of(StateLog.in(xr.state())).read().occurrences().stream().map(o -> o.detail()).toList());
+    }
+
+    @Test
     void anUnknownHelpVerbIsAUsageError() throws Exception {
         var xr = new XrProcess(home);
         var r = xr.run("help", "nonsense");

@@ -23,6 +23,11 @@ import static xr.cli.Commands.*;
 ///
 /// Every launch requires an explicit, validated model and thinking level; nothing defaults. State is an append-only event log (${XDG_STATE_HOME:-~/.local/state}/xr/reviews.jsonl) plus one omp JSON event log per turn.
 public final class Xr {
+    /// Dispatch verbs and help spellings safe to record in the invocation log.
+    public static final List<String> VERBS = List.of("models", "preflight", "facade", "start", "impl", "plan", "chore", "tail", "template", "profiles",
+            "agy-models", "ask", "reply", "wait", "cancel", "recover", "run-turn", "status", "result", "list", "transfer", "record", "envelope-check",
+            "label", "calib", "friction", "health", "help", "--help", "-h");
+
     public static void main(String[] args) throws Exception {
         var invocation = Invocations.begin(args);
         int exit = execute(args);
@@ -43,7 +48,7 @@ public final class Xr {
                 else throw new UserError("usage: xr help [<verb>]");
                 return ExitCode.OK.code;
             }
-            if (rest.contains("--help") || rest.contains("-h")) {
+            if (Flags.helpRequested(rest)) {
                 usage(args[0]);
                 return ExitCode.OK.code;
             }

@@ -187,24 +187,19 @@ class SessionArgsTest {
         var xr = new XrProcess(home);
         var brief = Files.writeString(home.resolve("b.md"), "brief");
         var base = List.of("--model", "agy:gemini-4-neon", "--thinking", "medium", "--project", project.toString());
-        for (var verb : List.of("start", "plan")) {
-            var result = xr.run(concat(List.of(verb), concat(base, brief.toString())));
-            assertEquals(2, result.exit(), result.err());
-            assertTrue(result.err().contains("agy runs implementation sessions and chores"), result.err());
-        }
         var full = xr.run(concat(List.of("impl"), concat(base, "--access", "full", brief.toString())));
         assertEquals(2, full.exit(), full.err());
         assertTrue(full.err().contains("--access full is not supported by agy"), full.err());
-        for (var mode : List.of("require", "strict")) {
-            var result = xr.run(concat(List.of("impl"), concat(base, "--ide", mode, brief.toString())));
-            assertEquals(2, result.exit(), result.err());
-            assertTrue(result.err().contains("the agy harness has no IDE facade wiring yet"), result.err());
-        }
+        var strict = xr.run(concat(List.of("impl"), concat(base, "--ide", "strict", brief.toString())));
+        assertEquals(2, strict.exit(), strict.err());
+        assertTrue(strict.err().contains("--ide strict: the agy harness cannot disable built-in search tools per turn"), strict.err());
         var log = xr.state().resolve("reviews.jsonl");
         assertTrue(!Files.exists(log) || Files.readString(log).isBlank(), "no session was recorded");
         assertFalse(Files.exists(xr.state().resolve("runs")), "no run directory was created");
-        var parsed = SessionArgs.Start.parse(session(concat(base, brief.toString())), Kind.Name.IMPL);
-        assertEquals(new Kind.Impl(new Agy(), Ide.AUTO), parsed.kind());
+        var parsedImpl = SessionArgs.Start.parse(session(concat(base, brief.toString())), Kind.Name.IMPL);
+        assertEquals(new Kind.Impl(new Agy(), Ide.AUTO), parsedImpl.kind());
+        var parsedReview = SessionArgs.Start.parse(session(concat(base, brief.toString())), Kind.Name.REVIEW);
+        assertEquals(new Kind.Review(new Agy(), Ide.AUTO), parsedReview.kind());
     }
 
     @Test

@@ -49,8 +49,11 @@ public final class Runner {
     }
 
     static void writeRunConfig(Path runDir, Path project, Kind kind, boolean ide) throws IOException {
-        // omp's default MCP startup window (250ms) is shorter than the facade's cold start.
-        Files.writeString(runDir.resolve("overlay.yml"), "mcp:\n  startupTimeoutMs: 15000\n");
+        // omp's default MCP startup window (250ms) is shorter than the facade's cold start; when IDE is off/skipped, disable project .mcp.json discovery in the per-turn overlay.
+        var overlay = ide
+                ? "mcp:\n  startupTimeoutMs: 15000\n"
+                : "mcp:\n  enableProjectConfig: false\n";
+        Files.writeString(runDir.resolve("overlay.yml"), overlay);
         Files.writeString(runDir.resolve("nudge.md"), nudge(kind.nudge(), kind.expect(), ide, project.toString()));
     }
 

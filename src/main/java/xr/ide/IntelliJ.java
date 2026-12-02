@@ -1,6 +1,7 @@
 package xr.ide;
 
 import xr.cli.UserError;
+import xr.decide.SystemOne;
 import xr.harness.Zcode;
 import xr.harness.Agy;
 import xr.json.Json;
@@ -24,6 +25,21 @@ import static xr.cli.Env.home;
 public final class IntelliJ {
     static final String INDEX_URL = System.getenv().getOrDefault("XR_INDEX_URL", "http://127.0.0.1:29170/index-mcp/streamable-http");
     static final String NATIVE_URL = System.getenv().getOrDefault("XR_NATIVE_URL", "http://127.0.0.1:64342/stream");
+    public static final String DEFAULT_FACADE_URL = "http://127.0.0.1:29171/mcp";
+
+    /// Configured HTTP facade URL from XR_FACADE_URL, if set and non-blank.
+    public static Optional<String> facadeUrlEnv() {
+        var env = System.getenv("XR_FACADE_URL");
+        return env != null && !env.isBlank() ? Optional.of(env.strip()) : Optional.empty();
+    }
+
+    /// Maps a base facade HTTP URL (`/mcp`) to `/mcp-ro` for read-only sessions, or keeps `/mcp` for edit sessions.
+    public static String facadeEndpointUrl(String baseUrl, boolean edits) {
+        if (edits) {
+            return baseUrl.endsWith("/mcp-ro") ? baseUrl.substring(0, baseUrl.length() - 3) : baseUrl;
+        }
+        return baseUrl.endsWith("/mcp") ? baseUrl + "-ro" : baseUrl;
+    }
     /// The IdeaFacade4J launcher: XR_FACADE, else the one in this repo (XR_HOME is tools/xr).
     public static Path facade() {
         var env = System.getenv("XR_FACADE");
@@ -43,21 +59,41 @@ public final class IntelliJ {
         return List.copyOf(all);
     }
 
-    /// The idea-facade4j entry of a .mcp.json: what a harness without .mcp.json support (codex) launches.
-    public record Server(String command, List<String> args, Map<String, String> env) {}
+    /// The idea-facade4j entry of a .mcp.json: either Streamable HTTP (`url`) or stdio (`command`, `args`, `env`).
+    public record Server(Optional<String> url, String command, List<String> args, Map<String, String> env) {
+        public Server(String command, List<String> args, Map<String, String> env) {
+            this(Optional.empty(), command, args, env);
+        }
+
+        public static Server http(String url) {
+            return new Server(Optional.of(url), null, List.of(), Map.of());
+        }
+    }
 
     public static Server facadeServer(Path mcpJson) throws IOException {
+        var envUrl = facadeUrlEnv();
+        if (envUrl.isPresent()) return Server.http(envUrl.get());
+        return facadeServerFromFile(mcpJson);
+    }
+
+    /// Reads the idea-facade4j entry directly from `.mcp.json` without `XR_FACADE_URL` override (used to validate what `omp` actually loads).
+    public static Server facadeServerFromFile(Path mcpJson) throws IOException {
         if (Json.parse(Files.readString(mcpJson)) instanceof Json.Obj root && root.get("mcpServers") instanceof Json.Obj servers
-                && servers.get("idea-facade4j") instanceof Json.Obj s && s.str("command") != null) {
-            var args = s.get("args") instanceof Json.Arr(List<Json> items)
-                    ? items.stream().map(i -> i instanceof Json.Str(var v) ? v : Json.render(i)).toList() : List.<String>of();
-            var env = new java.util.LinkedHashMap<String, String>();
-            if (s.get("env") instanceof Json.Obj(Map<String, Json> fields)) {
-                fields.forEach((k, v) -> env.put(k, v instanceof Json.Str(var t) ? t : Json.render(v)));
+                && servers.get("idea-facade4j") instanceof Json.Obj s) {
+            if (s.str("url") != null && !s.str("url").isBlank()) {
+                return Server.http(s.str("url"));
             }
-            return new Server(s.str("command"), args, env);
+            if (s.str("command") != null) {
+                var args = s.get("args") instanceof Json.Arr(List<Json> items)
+                        ? items.stream().map(i -> i instanceof Json.Str(var v) ? v : Json.render(i)).toList() : List.<String>of();
+                var env = new java.util.LinkedHashMap<String, String>();
+                if (s.get("env") instanceof Json.Obj(Map<String, Json> fields)) {
+                    fields.forEach((k, v) -> env.put(k, v instanceof Json.Str(var t) ? t : Json.render(v)));
+                }
+                return new Server(Optional.empty(), s.str("command"), args, env);
+            }
         }
-        throw new UserError(mcpJson + " has no idea-facade4j entry with a command");
+        throw new UserError(mcpJson + " has no idea-facade4j entry with a url or command");
     }
 
     /// The env a facade process needs to reach IntelliJ.
@@ -116,8 +152,22 @@ public final class IntelliJ {
         probeFacade(project);
     }
 
-    /// Starts the facade exactly as omp will, and completes an MCP handshake + tools/list.
+    /// Starts the facade (or probes the HTTP daemon when configured) and completes an MCP handshake + tools/list.
     static void probeFacade(Path project) throws IOException, InterruptedException {
+        var httpUrl = facadeUrlEnv();
+        if (httpUrl.isEmpty()) {
+            var cfg = facadeConfig(project);
+            if (cfg.isPresent()) {
+                var srv = facadeServer(cfg.get());
+                httpUrl = srv.url();
+            }
+        }
+        if (httpUrl.isPresent()) {
+            var mcp = HttpMcp.connect(httpUrl.get(), "IdeaFacade4J HTTP daemon", "is idea-facade4j.service running?");
+            var tools = mcp.listTools();
+            if (tools.isEmpty()) throw new UserError("IdeaFacade4J HTTP daemon returned no tools");
+            return;
+        }
         var launcher = facade();
         if (!Files.isExecutable(launcher)) {
             throw new UserError("IdeaFacade4J launcher missing: " + launcher + " (build it with ./mvnw package)");
@@ -180,22 +230,65 @@ public final class IntelliJ {
         return String.join("\n", lines.subList(Math.max(0, lines.size() - 5), lines.size()));
     }
 
-    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search. `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning. A mode the harness refuses (codex strict, zcode/agy require or strict) never gets here: [Kind.Agent] cannot hold it.
+    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search. `auto` preflights only when a .mcp.json registers idea-facade4j (and on turn 1 may skip IDE tools via System One when `P(needs_ide) < 0.25`), and otherwise runs without IDE tools after one warning.
     public static Ide.Nav nav(Kind.Agent kind, Path project) throws IOException, InterruptedException {
+        return nav(kind, project, Optional.empty(), Optional.empty());
+    }
+
+    public static Ide.Nav nav(Kind.Agent kind, Path project, Optional<String> turn1Brief, Optional<Ide.Nav> inheritedNav) throws IOException, InterruptedException {
         var mode = kind.ide();
+        if (kind.harness() instanceof Agy) {
+            // Always run ambient-server safety checks FIRST — XR_NO_IDE=1 must never bypass read-only protection.
+            var mcpList = Agy.loadMcpList();
+            var violation = Agy.validateAmbientMcp(mcpList, kind);
+            if (violation.isPresent()) throw new UserError(violation.get());
+            if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF || !Agy.hasEnabledFacade(mcpList)) return Ide.Nav.NONE;
+            if (mode == Ide.REQUIRE) {
+                IntelliJ.preflight(project);
+                return Ide.Nav.IDE;
+            }
+            try {
+                IntelliJ.preflight(project);
+                return Ide.Nav.IDE;
+            } catch (UserError e) {
+                System.err.println("xr: --ide auto: IntelliJ not ready (" + e.getMessage().lines().findFirst().orElse("")
+                        + "); running without IDE tools");
+                return Ide.Nav.NONE;
+            }
+        }
         if ("1".equals(System.getenv("XR_NO_IDE")) || mode == Ide.OFF) return Ide.Nav.NONE;
         var required = mode == Ide.REQUIRE || mode == Ide.STRICT;
-        if (kind.harness() instanceof Zcode || kind.harness() instanceof Agy) return Ide.Nav.NONE; // no facade wiring yet; auto runs without IDE tools
-        if (facadeConfig(project).isEmpty()) {
+        if (kind.harness() instanceof Zcode) return Ide.Nav.NONE; // no facade wiring yet; auto runs without IDE tools
+        var cfg = facadeConfig(project);
+        if (cfg.isEmpty()) {
             if (required) {
                 throw new UserError("--ide " + mode.key() + " needs a .mcp.json that registers idea-facade4j in " + project
                         + " or a parent up to the git top-level");
             }
             return Ide.Nav.NONE;
         }
+        // Omp loads project .mcp.json directly (ignoring XR_FACADE_URL) and cannot rewrite HTTP URLs per turn.
+        if (kind.harness() instanceof xr.harness.Omp && !kind.edits()) {
+            var srv = facadeServerFromFile(cfg.get());
+            if (srv.url().isPresent() && !srv.url().get().endsWith("/mcp-ro")) {
+                throw new UserError("omp " + kind.key() + " is read-only, but " + cfg.get() + " points idea-facade4j at mutating "
+                        + srv.url().get() + " (point .mcp.json at /mcp-ro or stdio, which respects IDEA_FACADE_READ_ONLY=true)");
+            }
+        }
         if (required) {
             IntelliJ.preflight(project);
             return mode == Ide.STRICT ? Ide.Nav.IDE_ONLY : Ide.Nav.IDE;
+        }
+        // Under --ide auto, follow-up turns inherit turn 1's resolved Ide.Nav unless --ide was explicitly overridden.
+        if (inheritedNav.isPresent()) {
+            if (!inheritedNav.get().ide()) return Ide.Nav.NONE;
+        } else if (turn1Brief.isPresent()) {
+            var decision = SystemOne.needsIde(project, turn1Brief.get());
+            if (decision.isPresent() && decision.get().yesProb() < SystemOne.IDE_SKIP_THRESHOLD) {
+                System.err.printf("xr: --ide auto: System One needs_ide=%.2f (<%.2f, %dms); skipping IDE tools%n",
+                        decision.get().yesProb(), SystemOne.IDE_SKIP_THRESHOLD, decision.get().latencyMs());
+                return Ide.Nav.NONE;
+            }
         }
         try {
             IntelliJ.preflight(project);

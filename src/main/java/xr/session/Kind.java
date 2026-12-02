@@ -32,7 +32,6 @@ public sealed interface Kind {
     /// Read-only by instruction (nudge.md).
     record Review(SessionHarness harness, Ide ide) implements Agent {
         public Review {
-            if (harness instanceof Agy) throw new UserError("agy runs implementation sessions and chores");
             check(harness, ide);
         }
 
@@ -80,7 +79,6 @@ public sealed interface Kind {
     /// Read-only; every turn ends with a verdict (nudge-plan.md, see [xr.plan.PlanRounds#planRound]).
     record Plan(SessionHarness harness, Ide ide, PlanSpec spec) implements Agent {
         public Plan {
-            if (harness instanceof Agy) throw new UserError("agy runs implementation sessions and chores");
             check(harness, ide);
             java.util.Objects.requireNonNull(spec, "spec");
         }

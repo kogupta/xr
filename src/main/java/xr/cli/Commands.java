@@ -180,7 +180,7 @@ public final class Commands {
         if (harness instanceof Omp) checkOmpFlags();
         if (harness instanceof Zcode) Zcode.checkZcodeFlags();
         var resolved = harness.resolve(args.model(), args.thinking());
-        var nav = nav(kind, args.project());
+        var nav = nav(kind, args.project(), Optional.of(brief), Optional.empty());
         if (harness instanceof Claude && kind instanceof Kind.Impl && !kind.fullAccess()) Claude.build(brief); // refuses before any model turn
         return Turns.launch(new Launcher.Request(Optional.empty(), harness.id(), idem, false, h -> {
             var runDir = newRunDir(Reviews.STATE);
@@ -241,6 +241,25 @@ public final class Commands {
             }
             project.ifPresent(p -> args.put("project_path", new Json.Str(p)));
             args.putAll(fields); // project_path in the json args wins over --project
+        }
+        var httpUrl = IntelliJ.facadeUrlEnv().orElse(IntelliJ.DEFAULT_FACADE_URL);
+        try {
+            var mcp = xr.ide.HttpMcp.connect(httpUrl, "IdeaFacade4J", "falling back to stdio");
+            if (listOnly) {
+                mcp.listTools().forEach(to -> {
+                    var props = to.get("inputSchema") instanceof Json.Obj sch && sch.get("properties") instanceof Json.Obj(Map<String, Json> fields)
+                            ? String.join(",", fields.keySet()) : "";
+                    IO.println(to.str("name") + "  (" + props + ")");
+                });
+                return 0;
+            }
+            var rawArgs = new LinkedHashMap<String, Object>();
+            args.forEach((k, v) -> rawArgs.put(k, v instanceof Json.Str(var s) ? s : v));
+            var res = mcp.call(pos.getFirst(), rawArgs);
+            if (!res.text().isEmpty()) IO.println(res.text());
+            return res.isError() ? 1 : 0;
+        } catch (UserError | InterruptedException ignored) {
+            // Fall back to stdio launcher when HTTP daemon is unavailable.
         }
         var pb = new ProcessBuilder(IntelliJ.facade().toString()).redirectError(Redirect.DISCARD);
         IntelliJ.facadeEnv(pb.environment());
@@ -304,7 +323,8 @@ public final class Commands {
                 if (kind.harness() instanceof Zcode) Zcode.checkZcodeFlags();
                 kind.harness().resolve(found.model(), askedThinking.get());
             }
-            nav = Optional.of(nav(kind, found.project()));
+            Optional<Ide.Nav> inherited = args.ide().isEmpty() ? Turns.previousNav(found) : Optional.empty();
+            nav = Optional.of(nav(kind, found.project(), Optional.empty(), inherited));
         }
         var navMode = nav;
         return Turns.launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {

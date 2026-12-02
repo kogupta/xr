@@ -73,14 +73,22 @@ public record Codex() implements SessionHarness {
         return cmd;
     }
 
-    /// `-c` overrides that register the project's idea-facade4j server for this run only, limited to the facade tools the session may call.
+    /// `-c` overrides that register the project's idea-facade4j server for this run only, selecting `/mcp-ro` for review/plan or `/mcp` for impl when HTTP is configured.
     static List<String> facade(Path project, boolean edits) throws IOException {
         var server = IntelliJ.facadeServer(facadeConfig(project).orElseThrow());
+        var key = "mcp_servers.idea-facade4j.";
+        if (server.url().isPresent()) {
+            var endpoint = IntelliJ.facadeEndpointUrl(server.url().get(), edits);
+            return List.of("-c", key + "url=" + Json.quote(endpoint),
+                    "-c", key + "default_tools_approval_mode=\"approve\"",
+                    "-c", key + "enabled_tools=" + toml(IntelliJ.facadeTools(edits)));
+        }
         var env = new LinkedHashMap<>(server.env());
         IntelliJ.facadeEnv(env);
-        var key = "mcp_servers.idea-facade4j.";
+        var args = new ArrayList<>(server.args());
+        if (!edits && !args.contains("--read-only")) args.add("--read-only");
         return List.of("-c", key + "command=" + Json.quote(server.command()),
-                "-c", key + "args=" + toml(server.args()),
+                "-c", key + "args=" + toml(args),
                 "-c", key + "env=" + env.entrySet().stream().map(e -> Json.quote(e.getKey()) + "=" + Json.quote(e.getValue()))
                         .collect(Collectors.joining(",", "{", "}")),
                 "-c", key + "startup_timeout_sec=30", // the facade's cold start is longer than codex's default

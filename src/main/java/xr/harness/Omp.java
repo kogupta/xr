@@ -53,6 +53,14 @@ public record Omp() implements SessionHarness {
         }
     }
 
+    @Override
+    public void env(Map<String, String> env, Ide.Nav nav, TurnSpec turn) {
+        env(env, nav);
+        if (nav.ide() && turn instanceof TurnSpec.Agent a && !a.kind().edits()) {
+            env.put("IDEA_FACADE_READ_ONLY", "true");
+        }
+    }
+
     /// Fails fast if omp renamed the flags xr depends on, instead of wasting a model turn.
     public static void checkOmpFlags() throws IOException, InterruptedException {
         var help = exec(List.of("omp", "--help"));

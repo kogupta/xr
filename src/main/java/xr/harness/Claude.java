@@ -76,8 +76,13 @@ public record Claude() implements SessionHarness {
         // every turn ends with an envelope: a verdict payload for plan and review turns, a report for impl
         cmd.addAll(List.of("--json-schema", Envelope.schema(turn.kind().expect())));
         if (turn.nav().ide()) {
-            cmd.addAll(List.of("--mcp-config", facadeConfig(review.project()).orElseThrow().toString()));
+            var mcpFile = writeClaudeMcpConfig(runDir, review.project(), impl);
+            cmd.addAll(List.of("--mcp-config", mcpFile.toString()));
             IntelliJ.facadeTools(impl).forEach(t -> allow.add("mcp__idea-facade4j__" + t));
+        } else {
+            var emptyMcp = runDir.resolve("mcp-empty.json");
+            Files.writeString(emptyMcp, "{\"mcpServers\":{}}\n");
+            cmd.addAll(List.of("--mcp-config", emptyMcp.toString()));
         }
         if (!review.addDirs().isEmpty()) {
             cmd.add("--add-dir");
@@ -93,6 +98,27 @@ public record Claude() implements SessionHarness {
         cmd.add("--"); // the message follows `--` so the variadic flags above cannot take it
         cmd.add(turn.message());
         return cmd;
+    }
+
+    /// Writes a per-turn isolated Claude MCP config pointing at `/mcp-ro` (review/plan) or `/mcp` (impl) when HTTP is configured, or stdio with `--read-only` for non-edit turns.
+    static Path writeClaudeMcpConfig(Path runDir, Path project, boolean edits) throws IOException {
+        var server = IntelliJ.facadeServer(facadeConfig(project).orElseThrow());
+        var target = runDir.resolve("mcp.json");
+        if (server.url().isPresent()) {
+            var endpoint = IntelliJ.facadeEndpointUrl(server.url().get(), edits);
+            Files.writeString(target, Json.write(Map.of("mcpServers", Map.of("idea-facade4j",
+                    Map.of("type", "http", "url", endpoint)))) + "\n");
+        } else {
+            var args = new ArrayList<>(server.args());
+            if (!edits && !args.contains("--read-only")) args.add("--read-only");
+            var entry = new java.util.LinkedHashMap<String, Object>();
+            entry.put("type", "stdio");
+            entry.put("command", server.command());
+            entry.put("args", args);
+            if (!server.env().isEmpty()) entry.put("env", server.env());
+            Files.writeString(target, Json.write(Map.of("mcpServers", Map.of("idea-facade4j", entry))) + "\n");
+        }
+        return target;
     }
 
     public void env(Map<String, String> env, Ide.Nav nav) {

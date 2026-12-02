@@ -161,7 +161,7 @@ public final class Turns {
         var id = found.id();
         var askedTurn = f.get("turn").map(Args::turnNumber);
         var maxTime = f.get("max-time").map(Args::maxTime);
-        var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project())) : Optional.<xr.ide.Ide.Nav>empty();
+        var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project(), Optional.empty(), previousNav(found))) : Optional.<xr.ide.Ide.Nav>empty();
         return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
             var review = h.find(id);
             var latest = review.latest();
@@ -369,7 +369,7 @@ public final class Turns {
         var found = Invocations.resolved(Reviews.history().find(Optional.of(arg)));
         var id = found.id();
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
-        var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project())) : Optional.<xr.ide.Ide.Nav>empty();
+        var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project(), Optional.empty(), previousNav(found))) : Optional.<xr.ide.Ide.Nav>empty();
         var maxTime = f.get("max-time").map(Args::maxTime);
         return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
             var review = h.find(id);
@@ -420,6 +420,17 @@ public final class Turns {
                     + review.model() + " --thinking " + spec.thinking().map(xr.model.Effort::key).orElse("<level>") + " --project " + review.project()
                     + (a instanceof Kind.Plan p ? " --plan " + p.spec().path() : "") + (a.fullAccess() ? " --access full" : "") + " " + first;
         };
+    }
+
+    /// Reads the previous turn's resolved `Ide.Nav` from its TurnFile so follow-ups keep turn-1's System One decision sticky.
+    static Optional<xr.ide.Ide.Nav> previousNav(Review review) {
+        return review.latest().launch().flatMap(l -> {
+            try {
+                return Optional.of(spec(l).nav());
+            } catch (Exception e) {
+                return Optional.empty();
+            }
+        });
     }
 
     /// The spec a launch names, checked against its recorded sha-256.

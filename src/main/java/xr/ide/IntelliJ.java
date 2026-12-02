@@ -40,10 +40,12 @@ public final class IntelliJ {
         }
         return baseUrl.endsWith("/mcp") ? baseUrl + "-ro" : baseUrl;
     }
-    /// The IdeaFacade4J launcher: XR_FACADE, else the one in this repo (XR_HOME is tools/xr).
+    /// The IdeaFacade4J launcher: XR_FACADE, else sibling `../local-ai-tools/servers/IdeaFacade4J/bin/idea-facade4j` or `../../servers/IdeaFacade4J/bin/idea-facade4j`.
     public static Path facade() {
         var env = System.getenv("XR_FACADE");
         if (env != null && !env.isEmpty()) return Path.of(env);
+        var sibling = home().resolve("../local-ai-tools/servers/IdeaFacade4J/bin/idea-facade4j").normalize();
+        if (Files.isExecutable(sibling)) return sibling;
         return home().resolve("../../servers/IdeaFacade4J/bin/idea-facade4j").normalize();
     }
 

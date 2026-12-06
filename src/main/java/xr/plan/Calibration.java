@@ -79,7 +79,7 @@ public final class Calibration {
         var latest = latestDispositions(history);
         var out = new ArrayList<Outcome.Candidate>();
         reported(history).forEach((key, r) -> {
-            if (latest.get(key) == Disposition.Resolution.ACCEPTED && r.at().isPresent()) {
+            if ((latest.get(key) == Disposition.Resolution.ACCEPTED || latest.get(key) == Disposition.Resolution.FIX) && r.at().isPresent()) {
                 out.add(new Outcome.Candidate(key, r.project(), r.at().get(), r.finding().evidence()));
             }
         });
@@ -118,10 +118,10 @@ public final class Calibration {
                 if (c == EvidenceCheck.Result.VERIFIED) row.verified++;
             });
             switch (disposition.get(key)) {
-                case ACCEPTED -> row.accepted++;
-                case REJECTED -> row.rejected++;
+                case ACCEPTED, FIX -> row.accepted++;
+                case REJECTED, REJECT -> row.rejected++;
                 case SUPERSEDED -> row.superseded++;
-                case FIX, DEFER, REJECT -> { }
+                case DEFER -> { }
                 case null -> { }
             }
             Optional<Event.Judgement> counted = Optional.empty();

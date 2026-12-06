@@ -43,6 +43,7 @@ class HelpCliTest {
                     assertFalse(r.err().contains("  xr models "), r.err());
                 }
                 if (verb.equals("start")) assertTrue(r.err().contains("auto runs without. codex takes no strict: its shell reads files"), r.err());
+                if (verb.equals("ask")) assertTrue(r.err().contains("<id>: accepted|rejected|superseded|fix|defer|reject - <reason>"), r.err());
                 if (verb.equals("transfer")) assertTrue(r.err().contains("  xr transfer adopt "), r.err());
             }
         }

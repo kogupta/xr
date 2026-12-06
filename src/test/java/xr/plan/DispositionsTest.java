@@ -36,6 +36,19 @@ class DispositionsTest {
     }
 
     @Test
+    void unknownResolutionListsAllSixVerbs() {
+        var error = assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\nF1: maybe - reason\n", List.of(new FindingId("F1"))));
+        assertEquals("unknown resolution 'maybe' for F1; valid: accepted, rejected, superseded, fix, defer, reject", error.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"F1: fix", "F1: fix -", "F1: fix -   "})
+    void emptyFixReasonKeepsTheMissingReasonError(String line) {
+        var error = assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\n" + line + "\n", List.of(new FindingId("F1"))));
+        assertEquals("F1 has no reason after 'fix -'", error.getMessage());
+    }
+
+    @Test
     void malformedLineKeepsItsMessage() {
         var error = assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\njust prose\n", List.of(new FindingId("F1"))));
         assertEquals("a disposition line reads `<id>: accepted|rejected|superseded - <reason>`; got: just prose", error.getMessage());

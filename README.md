@@ -207,7 +207,9 @@ Evidence cites `path:line` and quotes the code there. When xr records a verdict,
 
 `xr calib` prints one row per reviewer (kind, harness, model, effort): findings, the evidence-check share, the orchestrator's dispositions, the independent labels and their precision once a reviewer has 30 of them, then the labels per source. An independent label has basis `verified` or `outcome` and comes from another model; `unverified` and self-graded labels are listed per source and never counted. The orchestrator's dispositions are not a precision measure either: it accepted 314 of 326 plan findings in its first month.
 
-`xr calib --outcome <git repo>` adds the outcome check for the reviews whose project is in that repository. For each finding the orchestrator accepted, it diffs the last commit at or before the verdict against HEAD and counts the finding as an independent accept when the diff changes lines within 3 of a cited `path:line` range. No change says nothing, so the check never rejects; uncommitted changes do not count, and it runs read-only git commands only.
+The `orch a/r/s` column preserves its three-counter format: `fix` counts as accepted, `reject` counts as rejected, and `defer` is excluded from those counters while remaining in the finding count and disposition log.
+
+`xr calib --outcome <git repo>` adds the outcome check for the reviews whose project is in that repository. For each finding the orchestrator accepted (including `fix`), it diffs the last commit at or before the verdict against HEAD and counts the finding as an independent accept when the diff changes lines within 3 of a cited `path:line` range. No change says nothing, so the check never rejects; uncommitted changes do not count, and it runs read-only git commands only.
 
 ## Event log
 

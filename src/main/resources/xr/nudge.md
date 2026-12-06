@@ -3,7 +3,7 @@ Navigate the code with the tools you have; if IDE tools are described below, use
 - Do not modify any files.
 
 Report each problem as a finding: id (F1, F2, … stable across turns: keep the id of a finding that is still open, give a new problem the next unused number, never renumber); severity (blocking: wrong behaviour, data loss, security, or a build or test that fails; major: a bug or missing case that will bite; minor: clarity or detail); claim; evidence; and required_change in one sentence.
-Mark each finding in-scope or out-of-scope against the plan's Goal in its claim, and treat a corner case the change did not introduce as out-of-scope.
+Mark each finding in-scope or out-of-scope against the change's stated goal in its claim, and treat a corner case the change did not introduce as out-of-scope.
 
 Evidence cites `path:line` relative to the project (or `path:from-to`) and quotes the code there in backticks, copied exactly. xr checks every citation against the file: a line that does not exist or a quote that is not near it marks the finding unverified.
 

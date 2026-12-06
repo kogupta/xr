@@ -45,11 +45,11 @@ public final class PlanRounds {
             var key = m.group(2);
             var reason = m.group(3) == null ? "" : m.group(3).strip();
             var resolution = Disposition.Resolution.of(key)
-                    .orElseThrow(() -> new UserError("unknown resolution '" + key + "' for " + id + "; valid: accepted, rejected, superseded"));
+                    .orElseThrow(() -> new UserError("unknown resolution '" + key + "' for " + id + "; valid: accepted, rejected, superseded, fix, defer, reject"));
+            if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + key + " -'");
             if (resolution == Disposition.Resolution.FIX && !FIX_REFERENCE.matcher(reason).find()) {
                 throw new UserError("a fix disposition names the check (C<n>) or the Goal it protects; got: " + line);
             }
-            if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + key + " -'");
             if (!openKeys.contains(id)) {
                 throw new UserError(id + " is not an open finding (open: " + (open.isEmpty() ? "none" : String.join(", ", openKeys)) + ")");
             }
@@ -68,7 +68,7 @@ public final class PlanRounds {
         var found = dispositions(message, history.openFindings(review.id()));
         var sha = Chore.sha256(Files.readAllBytes(plan.path()));
         if (last.isPresent() && last.get().planSha256().equals(Optional.of(sha))
-                && found.stream().anyMatch(d -> d.resolution() == Disposition.Resolution.ACCEPTED)) {
+                && found.stream().anyMatch(d -> d.resolution() == Disposition.Resolution.ACCEPTED || d.resolution() == Disposition.Resolution.FIX)) {
             System.err.println("xr: warning: a finding is accepted but " + plan.path() + " is unchanged since round "
                     + last.get().turn() + "; check that the plan was revised");
         }

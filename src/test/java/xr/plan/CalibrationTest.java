@@ -70,6 +70,29 @@ class CalibrationTest {
     }
 
     @Test
+    void countsFixAndRejectButExcludesDeferFromDispositionCounters() {
+        var h = history(START, verdict(1, "F1", "F2", "F3"), """
+                {"ev":"dispositions","id":"r1","turn":2,"items":[{"id":"F1","resolution":"fix","reason":"C3"},{"id":"F2","resolution":"reject","reason":"outside scope"},{"id":"F3","resolution":"defer","reason":"later"}]}""");
+        var row = Calibration.rows(h, Set.of()).get(CODEX);
+        assertEquals(3, row.findings);
+        assertEquals(1, row.accepted);
+        assertEquals(1, row.rejected);
+        assertEquals(0, row.superseded);
+        assertEquals(0, row.independentAccepted + row.independentRejected);
+    }
+
+    @Test
+    void outcomeCandidatesIncludeFixButExcludeRejectAndDefer() {
+        var h = history(START, verdict(1, "F1", "F2", "F3"), """
+                {"ev":"dispositions","id":"r1","turn":2,"items":[{"id":"F1","resolution":"fix","reason":"C3"},{"id":"F2","resolution":"reject","reason":"outside scope"},{"id":"F3","resolution":"defer","reason":"later"}]}""");
+        var c = Calibration.outcomeCandidates(h);
+        assertEquals(1, c.size());
+        assertEquals(new FindingId("F1"), c.getFirst().key().finding());
+        assertEquals(java.time.Instant.parse("2026-10-01T10:01:00Z"), c.getFirst().since());
+        assertEquals(java.nio.file.Path.of("/p"), c.getFirst().project());
+    }
+
+    @Test
     void onlyIndependentLabelsFromAnotherModelCount() {
         var h = history(START, verdict(1, "F1", "F2", "F3", "F4"),
                 label("claude:opus", "F1=reject:verified", "F2=accept:unverified"),

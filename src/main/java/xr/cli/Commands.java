@@ -121,7 +121,8 @@ public final class Commands {
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|strict|off]
                                              (--thinking changes effort for this and later turns; same model;
                                               a review stays a review, an impl session stays an impl session, a plan stays a plan);
-                                             plan and review asks need a ## Dispositions line per open finding
+                                             plan and review asks need a ## Dispositions line per open finding:
+                                             <id>: accepted|rejected|superseded|fix|defer|reject - <reason>; fix names C<n> or Goal
                   xr reply <id> [--turn N] Q1="answer" Q2=@file   answer every open question of the latest turn; resumes the session
                   xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--json]
                                              block until the turns settle; exit codes as below

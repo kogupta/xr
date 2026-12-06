@@ -66,6 +66,29 @@ class PlanRoundsTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"accepted, true", "fix, true", "defer, false", "reject, false"})
+    void unchangedPlanWarnsForAcceptedAndFix(String resolution, boolean warns) throws Exception {
+        var sha = xr.chore.Chore.sha256(Files.readAllBytes(plan));
+        var lines = Files.readAllLines(fixtures().resolve("state/xr/reviews.jsonl")).stream()
+                .map(l -> l.replace("__STATE__", tmp.resolve("state").toString()).replace("__REPO__", tmp.resolve("repo").toString())
+                        .replace("__PLAN__", plan.toString()).replace("0".repeat(64), sha))
+                .toList();
+        var unchanged = History.read(lines);
+        assertEquals(List.of(), unchanged.skipped());
+        var review = unchanged.find(Optional.of("20261001-100000"));
+        var spec = ((Kind.Plan) review.kind()).spec();
+        var err = new java.io.ByteArrayOutputStream();
+        var previous = System.err;
+        try (var capture = new java.io.PrintStream(err)) {
+            System.setErr(capture);
+            PlanRounds.planDispositions(unchanged, review, spec, "## Dispositions\nF1: " + resolution + " - protects C3\nF2: defer - later\n");
+        } finally {
+            System.setErr(previous);
+        }
+        assertEquals(warns ? "xr: warning: a finding is accepted but " + plan + " is unchanged since round 1; check that the plan was revised" + System.lineSeparator() : "", err.toString());
+    }
+
+    @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "missing-id.md | no disposition for open finding F2",
             "bad-resolution.md | unknown resolution 'maybe' for F1",

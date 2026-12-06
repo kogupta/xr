@@ -24,6 +24,7 @@ public final class PlanRounds {
 
     /// The disposition line shape: id, resolution, and an optional " - reason" tail (checked by [#dispositions]).
     static final java.util.regex.Pattern DISPOSITION = java.util.regex.Pattern.compile("([^:\\s]+):\\s*(\\S+)(?:\\s+-\\s*(.*))?");
+    private static final java.util.regex.Pattern FIX_REFERENCE = java.util.regex.Pattern.compile("\\b(?:C[0-9]+|Goal)\\b");
 
     /// The `## Dispositions` lines of an `ask` message, checked against the open finding ids before any turn starts.
     static List<Disposition> dispositions(String message, List<FindingId> open) {
@@ -45,6 +46,9 @@ public final class PlanRounds {
             var reason = m.group(3) == null ? "" : m.group(3).strip();
             var resolution = Disposition.Resolution.of(key)
                     .orElseThrow(() -> new UserError("unknown resolution '" + key + "' for " + id + "; valid: accepted, rejected, superseded"));
+            if (resolution == Disposition.Resolution.FIX && !FIX_REFERENCE.matcher(reason).find()) {
+                throw new UserError("a fix disposition names the check (C<n>) or the Goal it protects; got: " + line);
+            }
             if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + key + " -'");
             if (!openKeys.contains(id)) {
                 throw new UserError(id + " is not an open finding (open: " + (open.isEmpty() ? "none" : String.join(", ", openKeys)) + ")");

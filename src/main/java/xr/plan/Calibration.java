@@ -121,6 +121,7 @@ public final class Calibration {
                 case ACCEPTED -> row.accepted++;
                 case REJECTED -> row.rejected++;
                 case SUPERSEDED -> row.superseded++;
+                case FIX, DEFER, REJECT -> { }
                 case null -> { }
             }
             Optional<Event.Judgement> counted = Optional.empty();

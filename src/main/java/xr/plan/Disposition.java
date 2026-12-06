@@ -5,7 +5,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 
-/// One line of a `## Dispositions` section: `<id>: <accepted|rejected|superseded> - <reason>`. The reason is never blank.
+/// One line of a `## Dispositions` section: `<id>: <accepted|rejected|superseded|fix|defer|reject> - <reason>`. The reason is never blank.
 public record Disposition(FindingId id, Resolution resolution, String reason) {
     public Disposition {
         Objects.requireNonNull(id, "id");
@@ -14,7 +14,7 @@ public record Disposition(FindingId id, Resolution resolution, String reason) {
     }
 
     public enum Resolution {
-        ACCEPTED, REJECTED, SUPERSEDED;
+        ACCEPTED, REJECTED, SUPERSEDED, FIX, DEFER, REJECT;
 
         public String key() {
             return name().toLowerCase(Locale.ROOT);

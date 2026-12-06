@@ -99,7 +99,7 @@ public final class Commands {
                            a read-only reviewer of the plan file. Each turn ends with a verdict: AGREE, REVISE or BLOCKED.
                            Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 1 run failed.
                            Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
-                           finding: `F1: accepted|rejected|superseded - <reason>`
+                           finding: `F1: accepted|rejected|superseded|fix|defer|reject - <reason>`; fix names C<n> or Goal in its reason
                            Launches and plan-session asks refuse plans that fail plan-check; no skip flag.
                   xr plan-check <file> [--write]             validate a plan and print its CPM schedule (exit 0 or 2);
                                              --write replaces or appends ## Schedule without changing other sections

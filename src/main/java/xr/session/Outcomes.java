@@ -124,7 +124,7 @@ public final class Outcomes {
                 }
                 var open = h.openFindings(r.id());
                 if ((r.kind() instanceof Kind.Plan || r.kind() instanceof Kind.Review) && !open.isEmpty()) {
-                    yield Optional.of("xr ask " + r.id() + " @<file with ## Dispositions for " + String.join(", ", open.stream().map(Object::toString).toList()) + ">");
+                    yield Optional.of("xr ask " + r.id() + " <follow-up on " + String.join(", ", open.stream().map(Object::toString).toList()) + ">");
                 }
                 yield Optional.empty();
             }

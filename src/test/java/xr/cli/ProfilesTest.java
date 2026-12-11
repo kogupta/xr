@@ -87,8 +87,7 @@ class ProfilesTest {
 
     @Test
     void anAskProfileMustRunTheSessionsModel() throws Exception {
-        xr.run(Map.of(), RecordTest.REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5", "--thinking", "high", "--kind", "review",
-                "--project", project.toString(), "-");
+        Seed.session(xr, project, java.util.Optional.empty(), "");
         var other = xr.run("ask", "--profile", "fake-review", "go on");
         assertEquals(2, other.exit());
         assertTrue(other.err().contains("an ask keeps the model"), other.err());
@@ -99,20 +98,15 @@ class ProfilesTest {
     }
 
     @Test
-    void profilesListsCalibrationFiguresForTheModel() throws Exception {
-        Files.writeString(project.resolve("A.java"), "class A {}\n");
-        xr.run(Map.of(), RecordTest.REVIEW, "record", "--harness", "cc-subagent", "--model", "claude-opus-5-5", "--thinking", "high", "--kind", "review",
-                "--project", project.toString(), "-");
+    void profilesListsModelThinkingKindsAndNotes() throws Exception {
         var text = xr.run("profiles");
         assertEquals(0, text.exit(), text.err());
         assertTrue(text.out().contains("fake-review") && text.out().contains("for tests"), text.out());
-        assertTrue(text.out().lines().anyMatch(l -> l.startsWith("sub ") && l.contains("findings=1 evidence=1/1")), text.out());
+        assertTrue(text.out().lines().anyMatch(l -> l.startsWith("sub ") && l.contains("cc-subagent:claude-opus-5-5") && l.contains("review")), text.out());
         var json = (Json.Arr) Json.parse(xr.run("profiles", "--json").out().strip());
-        var sub = json.items().stream().map(Json.Obj.class::cast).filter(o -> "sub".equals(o.str("name"))).findFirst().orElseThrow();
-        assertEquals(1.0, ((Json.Obj) sub.get("calib")).num("findings"));
         var chore = json.items().stream().map(Json.Obj.class::cast).filter(o -> "chore".equals(o.str("name"))).findFirst().orElseThrow();
         assertNull(chore.str("thinking"));
-        assertTrue(chore.get("calib") == null || chore.get("calib") instanceof Json.Null);
+        assertEquals("agy chores", chore.str("notes"));
     }
 
     @Test

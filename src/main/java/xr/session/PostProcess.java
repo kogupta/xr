@@ -2,7 +2,6 @@ package xr.session;
 
 import xr.chore.Chore;
 import xr.envelope.Envelope;
-import xr.friction.FrictionKind;
 import xr.json.Json;
 import xr.plan.PlanRounds;
 import xr.state.Event;
@@ -29,15 +28,6 @@ public final class PostProcess {
         public Finish(TurnStatus status, int exit, Optional<SessionId> session, Optional<Path> envelope, Optional<Event.Verdict> verdict, Optional<String> verifyReport) {
             this(status, exit, session, envelope, verdict, verifyReport, Optional.empty());
         }
-
-        /// The friction this end is, if any: a malformed envelope (with what was wrong) or a turn killed at its time limit.
-        public Optional<Friction> friction(Review review, Optional<Duration> maxTime) {
-            return switch (status) {
-                case MALFORMED -> Optional.of(new Friction(FrictionKind.MALFORMED_ENVELOPE, xr.friction.Friction.a(review.kind().key()) + " envelope is malformed: " + malformed.orElse("no envelope")));
-                case TIMEOUT -> Optional.of(new Friction(FrictionKind.TIMEOUT, xr.friction.Friction.a(review.kind().key()) + " turn was killed at --max-time" + maxTime.map(d -> " " + xr.friction.Friction.span(d)).orElse("")));
-                default -> Optional.empty();
-            };
-        }
         /// The events of the decision, appended as one line: the verdict, then the end.
         public List<Event> events(Review review, TurnNo n, boolean recovered) {
             var out = new ArrayList<Event>();
@@ -47,14 +37,11 @@ public final class PostProcess {
         }
     }
 
-    /// A kind of friction and its detail, as [xr.friction.FrictionLog#observed] takes them.
-    public record Friction(FrictionKind kind, String detail) {}
-
     public static Finish finish(Review review, TurnNo n, TurnFile spec, int exit, boolean killed) throws IOException, InterruptedException {
         return finish(review, n, spec.planSha256(), exit, killed);
     }
 
-    /// The decision for a turn whose plan file had sha-256 `planSha` at launch (a plan turn); `xr record` decides a recorded subagent report the same way.
+    /// The decision for a turn whose plan file had sha-256 `planSha` at launch (a plan turn).
     public static Finish finish(Review review, TurnNo n, Optional<String> planSha, int exit, boolean killed) throws IOException, InterruptedException {
         var result = review.harness().parse(review.runDir(), n.value());
         var session = result.sessionId().map(SessionId::new);

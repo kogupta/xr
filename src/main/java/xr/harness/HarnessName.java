@@ -12,7 +12,7 @@ public enum HarnessName {
     OMP, AGY, CODEX, CLAUDE, ZCODE,
     /// the scripted test harness (`fake:<abs script.json>`), accepted on the command line only with XR_FAKE_HARNESS=1
     FAKE,
-    /// a Claude Code subagent whose final report `xr record` recorded; xr never runs it
+    /// a Claude Code subagent whose final report an older xr recorded; still read, xr never runs it
     CC_SUBAGENT;
 
     public String key() {

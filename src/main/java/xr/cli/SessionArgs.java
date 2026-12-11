@@ -6,7 +6,6 @@ import xr.ide.Ide;
 import xr.model.Effort;
 import xr.model.ModelArg;
 import xr.plan.PlanSpec;
-import xr.plan.PlanCheck;
 import xr.session.Kind;
 
 import java.nio.file.Path;
@@ -34,7 +33,6 @@ public final class SessionArgs {
             }
             var mode = Commands.requestedIde(f, Ide.AUTO);
             var plan = name == Kind.Name.PLAN ? Optional.of(PlanSpec.parse(f)) : Optional.<PlanSpec>empty();
-            plan.ifPresent(p -> PlanCheck.requireValid(p.path()));
             var access = f.get("access").map(Kind.Access::parse).orElse(Kind.Access.EDIT);
             var kind = Kind.agent(name, asked.harness(), mode, plan, access);
             var addDirs = new ArrayList<>(f.get("add-dir").map(Args::addDirs).orElse(List.of()));
@@ -90,7 +88,6 @@ public final class SessionArgs {
                     yield new Turn.Chore();
                 }
                 case Kind.Agent a -> {
-                    if (a instanceof Kind.Plan p) PlanCheck.requireValid(p.spec().path());
                     ide.ifPresent(Commands::warnIfNoIde);
                     yield new Turn.Agent(a.withIde(ide.orElse(a.ide())), thinking);
                 }

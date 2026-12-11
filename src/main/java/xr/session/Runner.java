@@ -57,7 +57,7 @@ public final class Runner {
         Files.writeString(runDir.resolve("nudge.md"), nudge(kind.nudge(), kind.expect(), ide, project.toString()));
     }
 
-    /// A nudge template with its IDE part (or none), its envelope instructions and the project filled in. `xr template subagent` uses it too.
+    /// A nudge template with its IDE part (or none), its envelope instructions and the project filled in.
     public static String nudge(String templateName, xr.envelope.Envelope.Expect expect, boolean ide, String project) throws IOException {
         var template = resource(templateName);
         // A template marks where the IDE part goes with {{IDE}}; without IDE tools the marker is dropped.

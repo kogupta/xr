@@ -3,7 +3,6 @@ package xr.session;
 import xr.chore.Chore;
 import xr.cli.Env;
 import xr.cli.UserError;
-import xr.friction.FrictionKind;
 import xr.harness.HarnessName;
 import xr.state.Event;
 import xr.state.History;
@@ -30,7 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-/// Launches a turn as a transient systemd user unit, inside one state transaction: the idempotency key first, then lost turns are recorded, then the per-session rule, the retry breaker, the verb's own checks and the harness's slots; then the turn's spec and message files, the `launch` event (with any answer, breaker-reset or dispositions of the same decision), and `systemd-run`, whose failure appends `end` with status launch-failed. The lock is released only after `systemd-run` returns, so no observer sees a launch without its unit unless the launcher died.
+/// Launches a turn as a transient systemd user unit, inside one state transaction: the idempotency key first, then lost turns are recorded, then the per-session rule, the verb's own checks and the harness's slots; then the turn's spec and message files, the `launch` event (with any answer or dispositions of the same decision), and `systemd-run`, whose failure appends `end` with status launch-failed. The lock is released only after `systemd-run` returns, so no observer sees a launch without its unit unless the launcher died.
 public final class Launcher {
     private final StateLog log;
     private final Units units;
@@ -71,7 +70,7 @@ public final class Launcher {
     }
 
     /// `session` is empty for a verb that opens a session (`start`, `impl`, `plan`, `chore`); `harness` is the harness whose slot the turn takes.
-    public record Request(Optional<ReviewId> session, HarnessName harness, Optional<Event.Idem> idem, boolean resetBreaker, Plan plan) {}
+    public record Request(Optional<ReviewId> session, HarnessName harness, Optional<Event.Idem> idem, Plan plan) {}
 
     /// What a launch prints: the turn, its unit, its state and the command to run next. `replayed` when an `--idem` key named an earlier launch.
     public record Receipt(ReviewId id, TurnNo turn, String unit, String state, boolean replayed) {
@@ -99,7 +98,7 @@ public final class Launcher {
                 if (replay.isPresent()) return replay;
             }
             if (req.harness() == HarnessName.CC_SUBAGENT) {
-                throw new UserError("a cc-subagent session is a recorded Claude Code subagent report (xr record); xr cannot run a turn of it");
+                throw new UserError("a cc-subagent session is a Claude Code subagent report recorded by an older xr; xr cannot run a turn of it");
             }
             Observer.sweepAll(log, units);
             var h = tx.history();
@@ -112,9 +111,6 @@ public final class Launcher {
                     throw new UserError("turn " + latest.n() + " of " + review.id() + " is " + latest.stateKey() + "; a session runs one turn at a time (xr wait "
                             + review.id() + ":" + latest.n() + ")");
                 }
-                var tripped = Breaker.tripped(h, review);
-                if (!tripped.isEmpty() && !req.resetBreaker()) throw new UserError(breakerMessage(review, tripped), FrictionKind.BREAKER_TRIP, review.id().value());
-                if (req.resetBreaker()) before.add(new Event.BreakerReset(review.id(), Instant.now()));
             }
             var capacity = Slots.capacity(configDir, req.harness());
             var holders = Slots.holders(h, req.harness());
@@ -203,16 +199,6 @@ public final class Launcher {
         Observer.sweep(log, units, (id, n) -> id.equals(l.id()) && n.equals(l.turn()));
         var turn = log.readQuietly().find(l.id()).turns().stream().filter(t -> t.n().equals(l.turn())).findFirst().orElseThrow();
         return Optional.of(new Receipt(l.id(), l.turn(), l.unit(), turn.stateKey(), true));
-    }
-
-    static String breakerMessage(Review review, List<Turn> tripped) {
-        var lines = new ArrayList<String>();
-        lines.add("the retry breaker of " + review.id() + " is tripped: " + tripped.size() + " consecutive turns never really ran:");
-        for (var t : tripped) {
-            lines.add("  turn " + t.n() + " " + t.stateKey() + "  " + review.runDir().resolve("turn-" + t.n() + ".err") + "  journalctl --user -u " + t.unit().orElse("?"));
-        }
-        lines.add("fix the cause, then pass --reset-breaker");
-        return String.join("\n", lines);
     }
 
     /// Variable names systemd accepts; others (bash's exported functions) are left out.

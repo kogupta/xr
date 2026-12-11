@@ -11,7 +11,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/// `xr list`, `status`, `result` and `calib` on a log written before turns ran as units give the output the release before this change gave (fixtures/legacy/golden, captured with that release), and still do once new-style events of another session follow them in the log.
+/// `xr list`, `status` and `result` on a log written before turns ran as units give the output the release before this change gave (fixtures/legacy/golden, captured with that release), and still do once new-style events of another session follow them in the log.
 class LegacyOutputTest {
     static Path fixtures() throws Exception {
         return Path.of(LegacyOutputTest.class.getResource("/fixtures/legacy").toURI());
@@ -46,7 +46,7 @@ class LegacyOutputTest {
             List.of("status-r-impl", "status", "r-impl"), List.of("status-r-chore", "status", "r-chore"), List.of("result-r-review", "result", "r-review"),
             List.of("result-r-plan", "result", "r-plan"), List.of("result-r-impl", "result", "r-impl"), List.of("result-r-chore", "result", "r-chore"),
             List.of("result-r-review-t1", "result", "r-review", "--turn", "1"), List.of("result-json-r-review", "result", "r-review", "--json"),
-            List.of("result-json-r-plan", "result", "r-plan", "--json"), List.of("calib", "calib"));
+            List.of("result-json-r-plan", "result", "r-plan", "--json"));
 
     static String golden(String name) throws Exception {
         return Files.readString(fixtures().resolve("golden/" + name + ".txt"));

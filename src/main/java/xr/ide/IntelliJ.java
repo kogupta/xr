@@ -1,7 +1,6 @@
 package xr.ide;
 
 import xr.cli.UserError;
-import xr.decide.SystemOne;
 import xr.harness.Zcode;
 import xr.harness.Agy;
 import xr.json.Json;
@@ -232,7 +231,7 @@ public final class IntelliJ {
         return String.join("\n", lines.subList(Math.max(0, lines.size() - 5), lines.size()));
     }
 
-    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search. `auto` preflights only when a .mcp.json registers idea-facade4j (and on turn 1 may skip IDE tools via System One when `P(needs_ide) < 0.25`), and otherwise runs without IDE tools after one warning.
+    /// The tools of this turn. `require` and `strict` preflight and fail if IntelliJ is not ready; `strict` also drops built-in search. `auto` preflights only when a .mcp.json registers idea-facade4j, and otherwise runs without IDE tools after one warning.
     public static Ide.Nav nav(Kind.Agent kind, Path project) throws IOException, InterruptedException {
         return nav(kind, project, Optional.empty(), Optional.empty());
     }
@@ -282,16 +281,7 @@ public final class IntelliJ {
             return mode == Ide.STRICT ? Ide.Nav.IDE_ONLY : Ide.Nav.IDE;
         }
         // Under --ide auto, follow-up turns inherit turn 1's resolved Ide.Nav unless --ide was explicitly overridden.
-        if (inheritedNav.isPresent()) {
-            if (!inheritedNav.get().ide()) return Ide.Nav.NONE;
-        } else if (turn1Brief.isPresent()) {
-            var decision = SystemOne.needsIde(project, turn1Brief.get());
-            if (decision.isPresent() && decision.get().yesProb() < SystemOne.IDE_SKIP_THRESHOLD) {
-                System.err.printf("xr: --ide auto: System One needs_ide=%.2f (<%.2f, %dms); skipping IDE tools%n",
-                        decision.get().yesProb(), SystemOne.IDE_SKIP_THRESHOLD, decision.get().latencyMs());
-                return Ide.Nav.NONE;
-            }
-        }
+        if (inheritedNav.isPresent() && !inheritedNav.get().ide()) return Ide.Nav.NONE;
         try {
             IntelliJ.preflight(project);
             return Ide.Nav.IDE;

@@ -27,14 +27,6 @@ class DispositionsTest {
                 PlanRounds.dispositions("## Dispositions\nF1: " + verb + " - " + reason + "\n", List.of(id)));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"cleanup", "protects Goalkeeper", "protects XC3", "protects C3extra"})
-    void fixRequiresACheckOrGoal(String reason) {
-        var line = "F1: fix - " + reason;
-        var error = assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\n" + line + "\n", List.of(new FindingId("F1"))));
-        assertEquals("a fix disposition names the check (C<n>) or the Goal it protects; got: " + line, error.getMessage());
-    }
-
     @Test
     void unknownResolutionListsAllSixVerbs() {
         var error = assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\nF1: maybe - reason\n", List.of(new FindingId("F1"))));

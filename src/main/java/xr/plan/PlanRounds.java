@@ -24,16 +24,12 @@ public final class PlanRounds {
 
     /// The disposition line shape: id, resolution, and an optional " - reason" tail (checked by [#dispositions]).
     static final java.util.regex.Pattern DISPOSITION = java.util.regex.Pattern.compile("([^:\\s]+):\\s*(\\S+)(?:\\s+-\\s*(.*))?");
-    private static final java.util.regex.Pattern FIX_REFERENCE = java.util.regex.Pattern.compile("\\b(?:C[0-9]+|Goal)\\b");
 
-    /// The `## Dispositions` lines of an `ask` message, checked against the open finding ids before any turn starts.
+    /// The optional `## Dispositions` lines of an `ask` message: none is fine, and the lines given must name open findings.
     static List<Disposition> dispositions(String message, List<FindingId> open) {
         var openKeys = open.stream().map(FindingId::value).toList();
         var section = Markdown.section(message, "dispositions");
-        if (section.isEmpty()) {
-            if (open.isEmpty()) return List.of();
-            throw new UserError("the message needs a \"## Dispositions\" section with one line per open finding: " + String.join(", ", openKeys));
-        }
+        if (section.isEmpty()) return List.of();
         var out = new ArrayList<Disposition>();
         var seen = new java.util.HashSet<String>();
         for (var line : section.get().lines().stream().filter(l -> !l.isBlank()).map(String::strip).toList()) {
@@ -47,17 +43,11 @@ public final class PlanRounds {
             var resolution = Disposition.Resolution.of(key)
                     .orElseThrow(() -> new UserError("unknown resolution '" + key + "' for " + id + "; valid: accepted, rejected, superseded, fix, defer, reject"));
             if (reason.isEmpty()) throw new UserError(id + " has no reason after '" + key + " -'");
-            if (resolution == Disposition.Resolution.FIX && !FIX_REFERENCE.matcher(reason).find()) {
-                throw new UserError("a fix disposition names the check (C<n>) or the Goal it protects; got: " + line);
-            }
             if (!openKeys.contains(id)) {
                 throw new UserError(id + " is not an open finding (open: " + (open.isEmpty() ? "none" : String.join(", ", openKeys)) + ")");
             }
             if (!seen.add(id)) throw new UserError(id + " has more than one disposition line");
             out.add(new Disposition(new FindingId(id), resolution, reason));
-        }
-        for (var id : openKeys) {
-            if (!seen.contains(id)) throw new UserError("no disposition for open finding " + id);
         }
         return List.copyOf(out);
     }

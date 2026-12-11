@@ -53,7 +53,7 @@ public sealed interface ModelArg {
         };
         if (harness instanceof Fake) Fake.check();
         if (harness instanceof xr.harness.CcSubagent) {
-            throw new UserError("cc-subagent sessions are recorded with xr record, not launched; pick an omp, codex, claude, zcode or agy (impl only) model");
+            throw new UserError("cc-subagent is not a launchable harness; pick an omp, codex, claude, zcode or agy (impl only) model");
         }
         return new ForSession(harness, parsed.model());
     }

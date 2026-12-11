@@ -87,16 +87,6 @@ class InvocationsCliTest {
         for (var part : List.of("/some", "path.md", "--project", "/p")) assertFalse(text.contains(part), text);
     }
 
-    @Test
-    void aRecordedSessionLogsTheCreatedIdAndTurn() throws Exception {
-        var xr = new XrProcess(home);
-        var r = xr.run(Map.of(), "private report text", "record", "--harness", "cc-subagent", "--model", "m", "--thinking", "low",
-                "--kind", "impl", "--project", home.toString(), "-");
-        assertEquals(5, r.exit(), r.err());
-        var review = StateLog.in(xr.state()).readQuietly().reviews().values().iterator().next();
-        assertEquals(List.of(review.id() + ":1"), strings(lines(xr).getFirst(), "targets"));
-    }
-
     void start(XrProcess xr, String value, int n) throws Exception {
         var id = ReviewId.of(value);
         var run = Files.createDirectories(xr.state().resolve("runs").resolve(value));

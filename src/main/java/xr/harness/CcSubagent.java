@@ -15,14 +15,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/// A Claude Code subagent as a session participant: `xr record --harness cc-subagent` appends its final report as a session of one ended turn, so `xr list`, `result`, `calib` and `label` cover it. xr never runs it: a launch, an ask or a reply on such a session is refused before any turn starts. Its turn "log" is the report, `turn-<n>-report.md`.
+/// A Claude Code subagent as a session participant: sessions an older xr recorded from a subagent report (one ended turn), still listed by `xr list` and `result`. xr never runs it: a launch, an ask or a reply on such a session is refused before any turn starts. Its turn "log" is the report, `turn-<n>-report.md`.
 public record CcSubagent() implements SessionHarness {
     public String name() {
         return "cc-subagent";
     }
 
     static UserError notRunnable() {
-        return new UserError("a cc-subagent session is a recorded Claude Code subagent report (xr record); xr cannot run a turn of it");
+        return new UserError("a cc-subagent session is a Claude Code subagent report recorded by an older xr; xr cannot run a turn of it");
     }
 
     public List<String> command(TurnSpec.Agent turn) {

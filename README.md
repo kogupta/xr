@@ -19,15 +19,10 @@ The agy harness supports `xr impl --model agy:gemini-4-neon --thinking medium` a
 - `xr cancel <id>`: stop the latest turn.
 - `xr recover [--finish <id> | --resume <id>]`: record lost turns and list what to continue; finish or resume one.
 - `xr list [--json [--orchestrator <claude session id>] [--owner <owner>] [--attention]]`, `xr status <id>`, `xr result <id>` and `xr tail <id> [--limit N]`: inspect sessions and their output.
-- `xr profiles [--json]`: the named model and thinking bundles, with what `xr calib` knows of each (below); `--profile <name>` on `start`, `impl`, `plan`, `chore` and `ask` stands for `--model` and `--thinking`.
-- `xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir> <report | ->`: record a Claude Code subagent's final report as a session.
-- `xr template handoff|advisor [--title <t>] | xr template subagent --kind review|plan|impl [--plan <abs file>] [--title <t>]`: print a brief template.
-- `xr label <id> --source <harness:model> F1=accept:verified` and `xr calib [--outcome <git repo>]`: label review findings and compare reviewers (below).
-- `xr envelope-check <file | -> --kind plan|review|impl|chore`: check a saved final answer, or one on stdin.
-- `xr plan-check <file> [--write]`: validate a plan and print its critical path, makespan, cost against budget, parallel waves and per-task earliest start, finish and slack; `--write` replaces or appends `## Schedule`.
-- `xr health [--days 7] [--json]`, `xr friction add --kind <k> --detail <text> [--session <id>]` and `xr friction resolve <fingerprint> --commit <sha> [--note <text>]`: what went wrong in and around xr, and the fixes (below).
+- `xr profiles [--json]`: the named model and thinking bundles; `--profile <name>` on `start`, `impl`, `plan`, `chore` and `ask` stands for `--model` and `--thinking`.
+- `xr template handoff|advisor [--title <t>]`: print a brief template.
 
-The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). `ask`, `reply` and `recover --resume` also take `--reset-breaker`. Run `xr` without arguments for the full command syntax.
+The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). Run `xr` without arguments for the full command syntax.
 
 ## Orchestrator ownership
 
@@ -94,7 +89,7 @@ One table for `xr wait` and for the foreground launching commands:
 | 70 | internal error |
 | 124 | the turn hit `--max-time` |
 
-`xr record` and `xr recover --finish` use the same codes for the turn they record or finish; for `xr record`, 3 and 4 report the recorded verdict, not a failed recording.
+`xr recover --finish` uses the same codes for the turn it finishes.
 
 ## The envelope
 
@@ -117,13 +112,11 @@ When a turn ends with questions, `xr reply <id> Q1="..." Q2=@file` must answer e
               {"name": "chore", "model": "agy:gemini-3.8-flash-medium", "thinking": null, "kinds": ["chore"], "notes": "agy chores"}]}
 ```
 
-`model` is `<harness>:<model>`; a chore profile has no thinking level and no other kind. `--profile <name>` on a launching verb stands for the profile's `--model` and `--thinking`, which xr validates against the live model list as it does typed flags. A typed `--model` or `--thinking` next to `--profile` is a usage error, and so is a kind the profile does not list. On `xr ask` the profile must run the session's own model, since an ask keeps the model; it sets the thinking level. `--idem` hashes the flags as typed, so a replay does not depend on the profile file. `xr profiles` lists each profile with the findings, evidence check, independent labels and precision `xr calib` has for its harness, model and kinds, summed over effort levels. The peer-guard mod asks for model and effort before a launch with a raw `--model` or `--thinking`, and not before one that names a profile.
+`model` is `<harness>:<model>`; a chore profile has no thinking level and no other kind. `--profile <name>` on a launching verb stands for the profile's `--model` and `--thinking`, which xr validates against the live model list as it does typed flags. A typed `--model` or `--thinking` next to `--profile` is a usage error, and so is a kind the profile does not list. On `xr ask` the profile must run the session's own model, since an ask keeps the model; it sets the thinking level. `--idem` hashes the flags as typed, so a replay does not depend on the profile file. `xr profiles` lists each profile with its model, thinking level, kinds and notes. The peer-guard mod asks for model and effort before a launch with a raw `--model` or `--thinking`, and not before one that names a profile.
 
 ## Claude Code integration
 
 Every launch records the Claude Code session that ran it, from `CLAUDE_CODE_SESSION_ID`, as `orchestrator` in its `launch` event. `xr list --json` prints one object per session with its latest turn's state, `attention` (question, blocked, failed for failed, harness-failed, launch-failed, malformed or timeout, stalled, lost; null when it needs nothing), `next`, the command to run, and `verdict` (AGREE, REVISE, BLOCKED, MALFORMED, or null); it records lost turns first. `--orchestrator <id>` keeps the sessions one Claude Code session launched, `--attention` those that need attention. Its stall check is one-shot: a running turn of a streaming harness whose log and `.err` have not changed for the stall window since its start. The xr-bridge mod (dotfiles `home_dir/.claude/mods/xr-bridge`) runs it after each turn and shows a band above the prompt when a session of this Claude Code session needs attention.
-
-A Claude Code subagent is a participant like any harness. `xr template subagent --kind review` prints a brief whose output contract is the envelope of that kind and which ends with the marker `<xr-envelope-contract kind="review"/>` (`kind="plan" plan="<file>"` for a plan review). For an Agent call whose prompt holds the marker, xr-bridge checks the subagent's final report with `xr envelope-check -` and records it with `xr record --harness cc-subagent`, which appends a session of one ended turn (a `launch` with unit `cc-subagent`, the verdict of a review or plan, the `end` with the envelope's status) read with the envelope rules of its kind. So `xr list`, `result`, `status`, `tail`, `calib` and `label` cover subagents; xr refuses to run a turn of such a session, and its questions go back to the subagent through SendMessage. A later report of the same subagent (`--agent`, after a SendMessage continuation) is the next turn of the same session, so its attention follows the latest report. The mod checks and records each report after the Agent result returns, in the subagent's own directory (its worktree when isolated), and on a malformed report tells the orchestrator what was wrong with a later tool result; a missing, older or slow xr is skipped without a word.
 
 `xr template handoff` prints a zero-context brief (task, context, relevant files, current state, what was tried, decisions, acceptance criteria, constraints; investigate-only means do not edit), and `xr template advisor` the analysis-only suffix for an opinion from another model family.
 
@@ -136,29 +129,7 @@ A session runs one turn at a time: a launch is refused (exit 2) while the sessio
 
 `--idem <key>` makes a launch idempotent: the key is stored in the `launch` event of the transaction that checks it, together with a sha-256 of the request (verb, flags, brief or message content). A retried call with the same key and request prints the first launch's receipt with its current state and exits 0 without launching, before the verb validates the model, asks for IntelliJ or checks anything else; the same key with another request exits 2.
 
-The retry breaker refuses `ask`, `reply` and `recover --resume` on a session whose last three turns never really ran (launch-failed, harness-failed, or lost without a cancel), naming them with their `.err` and journal locations. `--reset-breaker` clears it.
-
 Herdr can manage multiple interactive agents in terminal panes, but it does not replace xr's plan-verdict/disposition protocol, chore acceptance checks or harness-specific IDE configuration.
-
-## Friction and health
-
-xr records what goes wrong as friction, so it can be fixed from data. Each occurrence has a kind, the harness and model, the session and turn when known, the orchestrator (CLAUDE_CODE_SESSION_ID, else XR_OWNER), a one-line detail and a fingerprint: the kind and a sha-256 of the detail with ids, UUIDs, paths, digests, numbers and quoted values replaced, cut to 8 hex digits (`usage-error-3fa9c1d2`), so occurrences of one problem group together.
-
-| kind | recorded by | when |
-|---|---|---|
-| malformed-envelope | the supervisor, `xr recover --finish`, `xr record` | a turn or a subagent report ended without a valid envelope (the detail says what was wrong) |
-| stalled | `xr wait`, `xr list --json` | a running turn's log stopped growing for the stall window; once per turn |
-| timeout | the supervisor, `xr recover --finish` | xr killed the turn at `--max-time` |
-| lost | any observer that records `lost` | a turn's unit stopped with no `end` |
-| breaker-trip | every command | a launch refused by the retry breaker |
-| reply-refused | `xr reply` | a refused reply (missing, unknown or stale answers, no open question, a busy session) |
-| usage-error, internal-error | every command | any other exit 2, any exit 70 |
-| unanswered-question | `xr health`, when it reads the log | a turn's questions without `xr reply` for an hour (`XR_UNANSWERED_S`); never written |
-| guard-denial, cli-usage, retried-launch | `xr friction add` (the xr-bridge mod) | peer-guard denied an xr command; an xr Bash command exited 2 with no friction of xr's own; the same launch ran again within minutes |
-
-Recording is best effort: it runs under the state lock, and a failure to record is swallowed, so friction never changes what a command does or exits with. A `cli-usage` added within 2 minutes of a usage error, breaker trip or refused reply that xr recorded for the same orchestrator is that failure and is not recorded again (`xr friction add` prints `covered <fingerprint>`); one with no such twin is a failure xr never saw, such as the wrapper's build failing.
-
-`xr health` reads the friction of the last `--days` (7) against the same span before it: counts by kind and harness with their trend (new, up, down, flat), the top fingerprints with their counts, harnesses, latest example and the sessions they came from, then the reviewer table of `xr calib`. `xr friction resolve <fingerprint> --commit <sha>` records a fix; health then hides the fingerprint until it occurs again after the resolution, and shows it as regressed. `--json` prints the same as one object; its `alert` lists the fingerprints that need work: unresolved with at least 3 occurrences in the window, or regressed. The xr-bridge mod shows a one-line band at session start when `alert` is not empty, pointing at the `/xr-improve` skill, which takes the top item through a fix, a build, a review by another model and the user's go-ahead to merge.
 
 ## Install
 
@@ -172,7 +143,7 @@ The project is a Maven build (`pom.xml`, Java 27, no runtime dependencies), so `
 
 ## State
 
-State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`, the append-only event log, `friction.jsonl`, the friction log (above), `invocations.jsonl`, the CLI invocation log (flag names and positional counts, resolved targets, exit and duration, and caller identity; no argument values), `state.lock`, the one lock every decision and every friction append takes, and `runs/<id>/` with each run's brief, prompts (`turn-<n>-message.md`), turn specs (`turn-<n>-spec.json`), envelopes, turn logs and omp sessions.
+State lives in `${XDG_STATE_HOME:-~/.local/state}/xr`. It holds `reviews.jsonl`, the append-only event log, `invocations.jsonl`, the CLI invocation log (flag names and positional counts, resolved targets, exit and duration, and caller identity; no argument values), `state.lock`, the one lock every decision takes, and `runs/<id>/` with each run's brief, prompts (`turn-<n>-message.md`), turn specs (`turn-<n>-spec.json`), envelopes, turn logs and omp sessions.
 
 Invocations other than `run-turn` record one line on completion or `exit: "terminated"` on SIGTERM/SIGINT; SIGKILL cannot run the shutdown hook and leaves no invocation line.
 
@@ -180,13 +151,7 @@ Invocations other than `run-turn` record one line on completion or `exit: "termi
 
 `xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself. Each turn that ends done carries a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. A turn may also ask questions (exit 10), which `xr reply` answers without dispositions. agy runs implementation sessions and chores, so `start` and `plan` refuse an `agy:` model.
 
-Every `xr plan` launch and every `xr ask` of a plan session checks the current plan before a model turn; invalid plans exit 2, with no skip flag. `xr record` and `xr template` do not enforce this check. Run `xr plan-check <file> --write` to validate and refresh its generated schedule.
-
-Plans need `## Goal` (non-empty text), `## Checks` (`- C1: acceptance check`, at least one), `## Budget` (one positive cost), `## Tasks` (a markdown table with `Task`, `Cost`, `After`, `Unblocks`, `Work` columns), and `## Not doing` (at least one list item). Headings are case-insensitive; other sections are ignored. Tasks use IDs like `T1`, `After` is `-` or comma-separated task IDs, `Unblocks` is a non-empty comma-separated list of check IDs, and `Work` is non-empty. Every check must have a task; IDs must be unique and dependencies acyclic. Costs are positive decimals with `m`, `h` or `d` units (`1d = 8h`) that resolve to whole minutes; total task cost cannot exceed budget. See [the plan-check plan](docs/plans/plan-check.md).
-
-Scheduling uses the critical path method with unlimited workers. Slack is the delay allowed without increasing makespan; a critical path is one longest task chain. Wave 0 contains tasks without predecessors, and each later wave is one beyond its deepest predecessor; tasks in a wave can run in parallel. Generated `## Schedule` content is never validation input. The checker judges structure, not whether work actually serves the goal.
-
-A plan review runs until the reviewer agrees or blocks; there is no round limit. After a REVISE, xr prints the open finding ids and the next `xr ask` command. Answer with `xr ask <id> @file`, where the file has a `## Dispositions` section with one line per open finding:
+A plan review runs until the reviewer agrees or blocks; there is no round limit, so stop when the remaining findings are not worth another round. After a REVISE, xr prints the open finding ids and a suggested `xr ask`. Any follow-up message works; an optional `## Dispositions` section records your decision on the findings it names, one line each:
 
 ```
 F1: accepted - split the migration into two steps
@@ -194,26 +159,17 @@ F1: accepted - split the migration into two steps
 F2: rejected - the rollback is already covered in section 4
 ```
 
-Each resolution is `accepted`, `rejected` or `superseded`, and every line needs a reason. The open findings are those of the last valid verdict that no later dispositions cover, so after a question-and-answer exchange the next `xr ask` needs dispositions only for findings not yet disposed. xr refuses a message with a missing, unknown or duplicate id, or with an empty reason, before any turn starts. An accepted finding with an unchanged plan file prints a warning and is not refused.
+Each resolution is `accepted`, `rejected`, `superseded`, `fix`, `defer` or `reject`, and every line needs a reason.
 
-
-## Review findings and calibration
+## Review findings
 
 A code review (`xr start`) ends with the same verdict as a plan review, and xr records it as a verdict event. A review that ends done exits 0 for AGREE, 3 for REVISE and 4 for BLOCKED; a missing or malformed verdict exits 5 and is recorded as `verdict: MALFORMED`. An `xr ask` on a review with open findings must carry a `## Dispositions` section covering each of them, as for plans.
 
 Evidence cites `path:line` and quotes the code there. When xr records a verdict, it checks every finding's evidence against the files and stores `evidenceCheck` on the finding: `verified` (the lines exist and each quote is near them), `quote-mismatch`, `bad-ref` (missing file or line past the end) or `no-ref`. Plan findings get the same check.
 
-`xr label <id> --source <harness:model> F1=accept:verified F2=reject:unverified` records an agent's judgement of a review's or plan's findings; all xr traffic is agent-to-agent, so labels come from agents. `--source` names the labelling agent, and each item carries its basis: `verified` (the labeller re-checked the cited code itself), `outcome` or `unverified`. xr refuses a label whose source is the reviewer's own model, through any harness (`omp:openai-codex/gpt-6.1-sol` and `codex:gpt-6.1-sol` are the same model).
-
-`xr calib` prints one row per reviewer (kind, harness, model, effort): findings, the evidence-check share, the orchestrator's dispositions, the independent labels and their precision once a reviewer has 30 of them, then the labels per source. An independent label has basis `verified` or `outcome` and comes from another model; `unverified` and self-graded labels are listed per source and never counted. The orchestrator's dispositions are not a precision measure either: it accepted 314 of 326 plan findings in its first month.
-
-The `orch a/r/s` column preserves its three-counter format: `fix` counts as accepted, `reject` counts as rejected, and `defer` is excluded from those counters while remaining in the finding count and disposition log.
-
-`xr calib --outcome <git repo>` adds the outcome check for the reviews whose project is in that repository. For each finding the orchestrator accepted (including `fix`), it diffs the last commit at or before the verdict against HEAD and counts the finding as an independent accept when the diff changes lines within 3 of a cited `path:line` range. No change says nothing, so the check never rejects; uncommitted changes do not count, and it runs read-only git commands only.
-
 ## Event log
 
-`reviews.jsonl` holds one JSON object per line: `launch` (with `orchestrator` since 2026-11-10), `start`, `harness-exit` and `end` per turn, `lost` and `cancel` when they happen, `verdict` per review or plan round, `dispositions` with the `xr ask` that answers a round, `answer` with the `xr reply` that answers a turn's questions, `breaker-reset`, and `label`. A decision of several events (an answer and its launch, a verdict and its end) is one `{"ev":"batch","events":[...]}` line, so it is in the log completely or not at all. Every shape xr has written still reads: a `start` without a `launch` is a turn from before units, whose liveness is its pid, and an `end` without `status` is done for exit 0 and failed otherwise. A line that does not parse, or does not fit its session (a later turn with no turn-1 start, an agent turn in a chore, a transition the turn state machine does not allow), is skipped, and every command that reads the log prints one warning with the count and the first line numbers. An unterminated last line is a write in progress and is ignored without a warning.
+`reviews.jsonl` holds one JSON object per line: `launch` (with `orchestrator` since 2026-11-10), `start`, `harness-exit` and `end` per turn, `lost` and `cancel` when they happen, `verdict` per review or plan round, `dispositions` with the `xr ask` that answers a round, `answer` with the `xr reply` that answers a turn's questions, `breaker-reset` and `label` (both from older versions of xr; still read, no longer written). A decision of several events (an answer and its launch, a verdict and its end) is one `{"ev":"batch","events":[...]}` line, so it is in the log completely or not at all. Every shape xr has written still reads: a `start` without a `launch` is a turn from before units, whose liveness is its pid, and an `end` without `status` is done for exit 0 and failed otherwise. A line that does not parse, or does not fit its session (a later turn with no turn-1 start, an agent turn in a chore, a transition the turn state machine does not allow), is skipped, and every command that reads the log prints one warning with the count and the first line numbers. An unterminated last line is a write in progress and is ignored without a warning.
 
 ## IDE navigation
 

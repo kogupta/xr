@@ -90,7 +90,6 @@ class PlanRoundsTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "missing-id.md | no disposition for open finding F2",
             "bad-resolution.md | unknown resolution 'maybe' for F1",
             "unknown-id.md | F9 is not an open finding (open: F1, F2)",
     })
@@ -105,7 +104,7 @@ class PlanRoundsTest {
     void dispositionLineRules() {
         var open = List.of(new FindingId("F1"));
         assertEquals(List.of(), PlanRounds.dispositions("no section", List.of()));
-        assertThrows(UserError.class, () -> PlanRounds.dispositions("no section", open));
+        assertEquals(List.of(), PlanRounds.dispositions("no section", open), "dispositions are optional");
         assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\nF1: accepted\n", open), "no reason");
         assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\nF1: accepted -   \n", open), "blank reason");
         assertThrows(UserError.class, () -> PlanRounds.dispositions("## Dispositions\nF1: accepted - a\nF1: rejected - b\n", open), "twice");
@@ -114,10 +113,10 @@ class PlanRoundsTest {
     }
 
     @Test
-    void aReviewRequiresDispositionsForEveryOpenFinding() {
+    void aReviewTakesNoneSomeOrAllDispositions() {
         var review = session("20261001-100000");
-        assertThrows(UserError.class, () -> PlanRounds.reviewDispositions(history, review, "Please look at the tests too."));
-        assertThrows(UserError.class, () -> PlanRounds.reviewDispositions(history, review, "## Dispositions\nF1: accepted - done\n"));
+        assertEquals(List.of(), PlanRounds.reviewDispositions(history, review, "Please look at the tests too."));
+        assertEquals(1, PlanRounds.reviewDispositions(history, review, "## Dispositions\nF1: accepted - done\n").size());
         assertEquals(2, PlanRounds.reviewDispositions(history, review, "## Dispositions\nF1: accepted - done\nF2: rejected - covered\n").size());
     }
 

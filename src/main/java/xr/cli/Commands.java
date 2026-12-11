@@ -3,8 +3,6 @@ package xr.cli;
 import xr.chore.Chore;
 import xr.envelope.Envelope;
 import xr.envelope.MalformedEnvelope;
-import xr.friction.FrictionKind;
-import xr.friction.FrictionLog;
 import xr.harness.AgyModels;
 import xr.harness.Claude;
 import xr.harness.Omp;
@@ -15,12 +13,9 @@ import xr.ide.IntelliJ;
 import xr.json.Json;
 import xr.model.Effort;
 import xr.model.ModelCache;
-import xr.plan.Calibration;
 import xr.plan.Disposition;
 import xr.plan.FindingId;
-import xr.plan.Outcome;
 import xr.plan.PlanSpec;
-import xr.plan.PlanCheck;
 import xr.session.Attention;
 import xr.session.Kind;
 import xr.session.Launcher;
@@ -98,19 +93,12 @@ public final class Commands {
                            [--max-time 45m] [--ide auto|require|strict|off] <brief.md | ->
                            a read-only reviewer of the plan file. Each turn ends with a verdict: AGREE, REVISE or BLOCKED.
                            Exit: 0 AGREE, 3 REVISE, 4 BLOCKED, 5 malformed verdict, 1 run failed.
-                           Loop (default): after a REVISE, `xr ask <id> @file` where "## Dispositions" has one line per open
-                           finding: `F1: accepted|rejected|superseded|fix|defer|reject - <reason>`; fix names C<n> or Goal in its reason
-                           Launches and plan-session asks refuse plans that fail plan-check; no skip flag.
-                  xr plan-check <file> [--write]             validate a plan and print its CPM schedule (exit 0 or 2);
-                                             --write replaces or appends ## Schedule without changing other sections
-                  xr envelope-check <file | -> --kind plan|review|impl|chore   a saved final answer (or stdin) against the envelope rules (exit 0 or 5)
-                  xr profiles [--json]                       the named model+thinking bundles of ~/.config/xr/profiles.json, with xr calib's
-                                             figures for each profile's model; --profile <name> on start, impl, plan, chore and ask
+                           After a REVISE, follow up with `xr ask <id> <message>`; an optional "## Dispositions" section records
+                           `F1: accepted|rejected|superseded|fix|defer|reject - <reason>` for the findings it addresses.
+                  xr profiles [--json]                       the named model+thinking bundles of ~/.config/xr/profiles.json;
+                                             --profile <name> on start, impl, plan, chore and ask
                                              stands for its --model and --thinking (a typed --model or --thinking with it is an error)
-                  xr record --harness cc-subagent --model <id> --thinking <level> --kind review|plan|impl --project <abs dir>
-                           [--title <t>] [--plan <abs file>] [--agent <agent id>] <report | ->
-                                             a Claude Code subagent's final report as a session of one ended turn (exit as wait)
-                  xr template handoff|advisor|subagent [--kind review|plan|impl] [--plan <abs file>] [--title <t>]   a brief to fill in
+                  xr template handoff|advisor [--title <t>]   a brief to fill in
                   xr tail [<id>] [--limit 20]               the latest turn's tool calls and messages, one line each
                   xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
                            a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
@@ -121,8 +109,8 @@ public final class Commands {
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|strict|off]
                                              (--thinking changes effort for this and later turns; same model;
                                               a review stays a review, an impl session stays an impl session, a plan stays a plan);
-                                             plan and review asks need a ## Dispositions line per open finding:
-                                             <id>: accepted|rejected|superseded|fix|defer|reject - <reason>; fix names C<n> or Goal
+                                             optional ## Dispositions section on plan and review asks, one line per finding you address:
+                                             <id>: accepted|rejected|superseded|fix|defer|reject - <reason>
                   xr reply <id> [--turn N] Q1="answer" Q2=@file   answer every open question of the latest turn; resumes the session
                   xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--json]
                                              block until the turns settle; exit codes as below
@@ -131,7 +119,7 @@ public final class Commands {
                                              of a turn whose supervisor died after the harness exited; --resume launches the next turn
                 launching verbs (start, impl, plan, chore, ask, reply, recover --resume) run each turn as a systemd user unit and wait
                 for it; --detach returns at once with a receipt, --json prints it as {id, turn, unit, state, next}, --idem <key> makes a
-                retried call return the first launch's receipt; ask, reply and recover --resume take --reset-breaker.
+                retried call return the first launch's receipt.
                 exit codes: 0 done (plan or review AGREE), 1 failed, 2 usage or refusal, 3 plan or review REVISE, 4 plan or review BLOCKED, 5 malformed, 10 question,
                   11 worker blocked, 12 lost or cancelled, 13 stalled, 14 wait timeout, 70 internal error, 124 max-time
                   xr status [<review-id>]
@@ -140,17 +128,6 @@ public final class Commands {
                   xr transfer prepare|abort|finalize|release <id> --transfer <id> --owner <old> --generation <n> --to <new>
                   xr transfer adopt <id> --transfer <id> --owner unowned --generation 1 --to <owner> --lineage <id>
                                              neutral ownership: XR_OWNER on launch, XR_OWNER and XR_GENERATION on later mutations
-                  xr label <review-id> --source <harness:model> F1=accept:verified F2=reject:unverified ...
-                                             an agent's judgement of a plan or code review's findings; basis verified (re-checked
-                                             the cited code), outcome or unverified; the reviewer's own model may not label
-                  xr calib [--outcome <git repo>]            per reviewer: findings, evidence check, dispositions, independent labels,
-                                             precision, labels by source; --outcome counts accepted findings whose cited lines
-                                             a later commit in that repo changed
-                  xr health [--days 7] [--json]              friction by fingerprint, kind and harness against the window before,
-                                             the top unresolved items with an example and their sessions, and the calib reviewer table
-                  xr friction add --kind guard-denial|cli-usage|retried-launch --detail <text> [--session <id>]
-                                             friction seen on the Claude Code side (the xr-bridge mod)
-                  xr friction resolve <fingerprint> --commit <sha> [--note <text>]   a fix: health hides the fingerprint until it recurs
                   XR_NO_IDE=1 xr start|impl|ask ...          same as --ide off (docs-only work, no IDE tools)
                   xr facade [--project <abs dir>] <tool> [<json args>]   one IdeaFacade4J call (find, symbol, diagnostics, test, ...)
                 review-id defaults to the most recent review.""";
@@ -183,7 +160,7 @@ public final class Commands {
         var resolved = harness.resolve(args.model(), args.thinking());
         var nav = nav(kind, args.project(), Optional.of(brief), Optional.empty());
         if (harness instanceof Claude && kind instanceof Kind.Impl && !kind.fullAccess()) Claude.build(brief); // refuses before any model turn
-        return Turns.launch(new Launcher.Request(Optional.empty(), harness.id(), idem, false, h -> {
+        return Turns.launch(new Launcher.Request(Optional.empty(), harness.id(), idem, h -> {
             var runDir = newRunDir(Reviews.STATE);
             Files.writeString(runDir.resolve("brief.md"), brief);
             var review = new Review(ReviewId.of(runDir.getFileName().toString()), kind, resolved.id(), args.project(), args.addDirs(),
@@ -212,7 +189,7 @@ public final class Commands {
             throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
         }
         Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
-        return Turns.launch(new Launcher.Request(Optional.empty(), args.harness().id(), idem, false, h -> {
+        return Turns.launch(new Launcher.Request(Optional.empty(), args.harness().id(), idem, h -> {
             var runDir = newRunDir(Reviews.STATE);
             Files.writeString(runDir.resolve("brief.md"), brief);
             Chore.Baseline.capture(args.project()).save(runDir);
@@ -328,7 +305,7 @@ public final class Commands {
             nav = Optional.of(nav(kind, found.project(), Optional.empty(), inherited));
         }
         var navMode = nav;
-        return Turns.launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
+        return Turns.launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, h -> {
             var review = h.find(id);
             Turns.refuseOpenQuestions(h, review);
             if (review.session().isEmpty()) {
@@ -424,9 +401,6 @@ public final class Commands {
         var out = new ArrayList<Object>();
         for (var r : h.reviews().values()) {
             var m = Attention.json(h, r, Waiter.STALL, now);
-            if ("stalled".equals(m.get("attention"))) {
-                FrictionLog.of(Reviews.LOG).observed(h, r.id(), Optional.of(r.latest().n()), FrictionKind.STALLED, Waiter.stallDetail(r, Waiter.STALL));
-            }
             if (f.get("orchestrator").isPresent() && !f.get("orchestrator").get().equals(m.get("orchestrator"))) continue;
             if (f.get("owner").isPresent() && !f.get("owner").get().equals(m.get("owner"))) continue;
             if (f.get("attention").isPresent() && m.get("attention") == null) continue;
@@ -475,94 +449,4 @@ public final class Commands {
         }
     }
 
-    /// `xr label <id> --source <harness:model> F1=accept:verified F2=reject:unverified`: an agent's judgement of a review's findings, the labels `xr calib` scores reviewers by. The reviewer's own model may not label its findings.
-    public static void label(Flags f) throws IOException, InterruptedException {
-        if (f.positional().size() < 2) {
-            throw new UserError("usage: xr label <review-id> --source <harness:model> <finding id>=accept|reject:verified|outcome|unverified ...");
-        }
-        var source = AgentRef.parse(f.required("source", "the labelling agent as <harness>:<model>, e.g. claude:opus"));
-        Reviews.LOG.transaction(tx -> {
-            var history = tx.history();
-            var review = Invocations.resolved(history.find(f.positional().stream().findFirst()));
-            xr.state.Ownership.require(history, review.id());
-            var reviewer = history.opening(review.id()).orElseThrow().reviewer();
-            Calibration.checkNotSelf(source, reviewer, review.id());
-            var known = new LinkedHashSet<FindingId>();
-            for (var v : history.verdicts(review.id())) v.findings().forEach(x -> known.add(x.id()));
-            var items = Calibration.parseLabels(f.positional().subList(1, f.positional().size()), known);
-            tx.append(new Event.Label(review.id(), java.time.Instant.now(), source, items));
-            IO.println("labelled " + items.size() + " finding(s) of " + review.id());
-            return review.id();
-        });
-    }
-
-    /// `xr calib [--outcome <git repo>]`: per reviewer, findings, the share whose evidence checks out, the orchestrator's dispositions, independent labels and precision, then the labels per source. `--outcome` adds the outcome check for the reviews whose project is in that repo.
-    public static void calib(Flags f) throws IOException, InterruptedException {
-        var history = Reviews.history();
-        Set<Calibration.FindingKey> changed = Set.of();
-        if (f.get("outcome").isPresent()) {
-            changed = Outcome.changed(Calibration.outcomeCandidates(history), Path.of(f.get("outcome").get()).toAbsolutePath().normalize());
-        }
-        var rows = Calibration.rows(history, changed);
-        System.out.printf("%-7s %-7s %-34s %-7s %8s %9s %12s %10s %6s%n", "kind", "harness", "model", "effort", "findings", "evidence", "orch a/r/s", "indep a/r", "prec");
-        rows.forEach((r, row) -> System.out.printf("%-7s %-7s %-34s %-7s %8d %9s %12s %10s %6s%n", r.kind(), r.harness(), r.model(), r.effort(), row.findings,
-                row.verifiedShare().isPresent() ? String.format("%d/%d", row.verified, row.checked) : "-",
-                row.accepted + "/" + row.rejected + "/" + row.superseded, row.independentAccepted + "/" + row.independentRejected,
-                row.precision().isPresent() ? String.format("%.2f", row.precision().getAsDouble()) : "n<" + Calibration.MIN_LABELS));
-        var bySource = new ArrayList<String>();
-        rows.forEach((r, row) -> row.sources.forEach((source, t) -> bySource.add(String.format("  %-7s %-7s %-34s %-7s %-40s %d/%d  unverified=%d%s", r.kind(), r.harness(),
-                r.model(), r.effort(), source, t.accepted, t.rejected, t.unverified, t.self ? "  self: not counted" : ""))));
-        if (!bySource.isEmpty()) {
-            IO.println("labels by source (a/r with basis verified or outcome):");
-            bySource.forEach(IO::println);
-        }
-        IO.println("evidence: findings whose cited path:line exists and quote matches / findings with a citation (checked when recorded).");
-        IO.println("orch: the orchestrator's dispositions, not independent. indep: labels with basis verified or outcome from another model,");
-        IO.println("  plus accepted findings whose cited lines a later commit changed (--outcome <git repo>). Label: xr label <id> --source <harness:model> F1=accept:verified.");
-    }
-
-    public static int planCheck(Flags f) throws IOException {
-        if (f.positional().size() != 1) throw new UserError("plan-check takes one file");
-        var path = Path.of(f.positional().getFirst());
-        if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
-        var text = Files.readString(path);
-        return switch (PlanCheck.check(text)) {
-            case PlanCheck.Result.Invalid(var errors) -> {
-                errors.forEach(System.out::println);
-                yield ExitCode.USAGE.code;
-            }
-            case PlanCheck.Result.Valid valid -> {
-                IO.print(PlanCheck.report(valid));
-                if (f.get("write").isPresent()) Files.writeString(path, PlanCheck.writeSchedule(text, valid));
-                yield ExitCode.OK.code;
-            }
-        };
-    }
-
-    /// `xr envelope-check <file | -> --kind plan|review|impl|chore`: a saved final answer (or stdin) read with the envelope rules of that kind. Exit 0 valid, 5 malformed.
-    public static int envelopeCheck(Flags f) throws IOException {
-        if (f.positional().size() != 1) throw new UserError("envelope-check takes one file");
-        var kindKey = f.required("kind", "plan, review, impl or chore");
-        var expect = switch (Kind.Name.of(kindKey).orElseThrow(() -> new UserError("--kind takes plan, review, impl or chore; got: " + kindKey))) {
-            case PLAN, REVIEW -> Envelope.Expect.VERDICT;
-            case IMPL, CHORE -> Envelope.Expect.REPORT;
-        };
-        var arg = f.positional().getFirst();
-        String text;
-        if (arg.equals("-")) {
-            text = new String(System.in.readAllBytes(), UTF_8);
-        } else {
-            var path = Path.of(arg);
-            if (!Files.isRegularFile(path)) throw new UserError("no such file: " + path);
-            text = Files.readString(path);
-        }
-        try {
-            var e = Envelope.parse(text, expect);
-            IO.println(e.status().key() + "  " + e.summary());
-            return ExitCode.OK.code;
-        } catch (MalformedEnvelope e) {
-            IO.println("MALFORMED  " + e.getMessage());
-            return ExitCode.MALFORMED.code;
-        }
-    }
 }

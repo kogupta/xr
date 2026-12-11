@@ -1,8 +1,6 @@
 package xr.cli;
 
 import xr.chore.Chore;
-import xr.friction.FrictionKind;
-import xr.friction.FrictionLog;
 import xr.json.Json;
 import xr.session.Kind;
 import xr.session.Launcher;
@@ -49,9 +47,9 @@ public final class Turns {
     }
 
     /// The flags every launching verb shares.
-    public record Options(boolean detach, boolean json, Optional<String> idemKey, boolean resetBreaker) {
+    public record Options(boolean detach, boolean json, Optional<String> idemKey) {
         public static Options parse(Flags f) {
-            return new Options(f.get("detach").isPresent(), f.get("json").isPresent(), f.get("idem"), f.get("reset-breaker").isPresent());
+            return new Options(f.get("detach").isPresent(), f.get("json").isPresent(), f.get("idem"));
         }
 
         /// The `--idem` reservation: the key, and the sha-256 of the request (the verb, the flags other than --idem, --detach and --json, the positional arguments, and the content of the brief, message or answer files).
@@ -133,11 +131,7 @@ public final class Turns {
 
     /// `xr reply <id> [--turn N] Q1="..." Q2=@file`: answers every open question of the session's latest turn exactly once, and launches the next turn with them in one decision. Anything else is refused before anything is written.
     public static int reply(Flags f) throws IOException, InterruptedException {
-        try {
-            return replyTo(f);
-        } catch (UserError e) {
-            throw e.as(FrictionKind.REPLY_REFUSED, f.positional().isEmpty() ? null : f.positional().getFirst());
-        }
+        return replyTo(f);
     }
 
     static int replyTo(Flags f) throws IOException, InterruptedException {
@@ -162,7 +156,7 @@ public final class Turns {
         var askedTurn = f.get("turn").map(Args::turnNumber);
         var maxTime = f.get("max-time").map(Args::maxTime);
         var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project(), Optional.empty(), previousNav(found))) : Optional.<xr.ide.Ide.Nav>empty();
-        return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
+        return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, h -> {
             var review = h.find(id);
             var latest = review.latest();
             if (!openQuestions(h, review)) throw new UserError(review.id() + " has no open question (its latest turn " + latest.n() + " is " + latest.stateKey() + ")");
@@ -343,8 +337,6 @@ public final class Turns {
             var now = tx.history().find(id).latest();
             if (!now.n().equals(t.n()) || now.progress().accept(events.getLast()).isEmpty()) return false;
             tx.append(events);
-            var fr = result.friction(review, Optional.of(spec.maxTime()));
-            if (fr.isPresent()) FrictionLog.of(Reviews.LOG).observed(tx.history(), id, Optional.of(t.n()), fr.get().kind(), fr.get().detail());
             return true;
         });
         if (!recorded) throw new UserError("turn " + t.n() + " of " + id + " changed while it was being finished; see xr status " + id);
@@ -371,7 +363,7 @@ public final class Turns {
         Observer.sweep(Reviews.LOG, units, (rid, n) -> rid.equals(id));
         var navMode = found.kind() instanceof Kind.Agent a ? Optional.of(nav(a, found.project(), Optional.empty(), previousNav(found))) : Optional.<xr.ide.Ide.Nav>empty();
         var maxTime = f.get("max-time").map(Args::maxTime);
-        return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, opts.resetBreaker(), h -> {
+        return launch(new Launcher.Request(Optional.of(id), found.harness().id(), idem, h -> {
             var review = h.find(id);
             var lost = review.latest();
             if (!(lost.phase() == Turn.Phase.LOST || lost.phase() == Turn.Phase.CANCELLED)) {
@@ -422,7 +414,7 @@ public final class Turns {
         };
     }
 
-    /// Reads the previous turn's resolved `Ide.Nav` from its TurnFile so follow-ups keep turn-1's System One decision sticky.
+    /// Reads the previous turn's resolved `Ide.Nav` from its TurnFile so follow-ups keep turn 1's IDE decision.
     static Optional<xr.ide.Ide.Nav> previousNav(Review review) {
         return review.latest().launch().flatMap(l -> {
             try {

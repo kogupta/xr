@@ -2,8 +2,6 @@ package xr.cli;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import xr.friction.FrictionLog;
-import xr.state.StateLog;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -23,7 +21,6 @@ class HelpCliTest {
             assertTrue(r.err().startsWith("usage:\n  xr models "), r.err());
             assertTrue(r.err().contains("  xr facade "), r.err());
         }
-        assertTrue(FrictionLog.of(StateLog.in(xr.state())).read().occurrences().isEmpty());
     }
 
     @Test
@@ -47,7 +44,6 @@ class HelpCliTest {
                 if (verb.equals("transfer")) assertTrue(r.err().contains("  xr transfer adopt "), r.err());
             }
         }
-        assertTrue(FrictionLog.of(StateLog.in(xr.state())).read().occurrences().isEmpty());
     }
 
     @Test
@@ -58,19 +54,16 @@ class HelpCliTest {
             assertEquals(0, r.exit(), r.err());
             assertTrue(r.err().startsWith("  xr " + args[0] + " "), r.err());
         }
-        assertTrue(FrictionLog.of(StateLog.in(xr.state())).read().occurrences().isEmpty());
     }
 
     @Test
     void helpTokensAsFlagValuesAreData() throws Exception {
         var xr = new XrProcess(home);
         for (var detail : List.of("-h", "--help")) {
-            var r = xr.run("friction", "add", "--kind", "cli-usage", "--detail", detail);
+            var r = xr.run("template", "handoff", "--title", detail);
             assertEquals(0, r.exit(), r.err());
-            assertTrue(r.out().startsWith("recorded "), r.out());
-            assertFalse(r.err().contains("  xr friction "), r.err());
+            assertTrue(r.out().startsWith("# " + detail + "\n"), r.out());
         }
-        assertEquals(List.of("-h", "--help"), FrictionLog.of(StateLog.in(xr.state())).read().occurrences().stream().map(o -> o.detail()).toList());
     }
 
     @Test
@@ -79,6 +72,5 @@ class HelpCliTest {
         var r = xr.run("help", "nonsense");
         assertEquals(2, r.exit(), r.err());
         assertTrue(r.err().contains("unknown command: nonsense"), r.err());
-        assertEquals(1, FrictionLog.of(StateLog.in(xr.state())).read().occurrences().size());
     }
 }

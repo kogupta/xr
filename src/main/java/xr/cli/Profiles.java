@@ -3,7 +3,6 @@ package xr.cli;
 import xr.json.Json;
 import xr.model.Effort;
 import xr.model.ModelArg;
-import xr.plan.Calibration;
 import xr.session.Kind;
 import xr.session.Review;
 import xr.session.Reviews;
@@ -143,35 +142,9 @@ public final class Profiles {
         return new Flags(named, f.positional());
     }
 
-    /// What `xr calib` knows of a profile's model: its rows for the profile's harness, model and kinds, summed over effort levels.
-    public record Figures(int findings, int checked, int verified, int independentAccepted, int independentRejected) {
-        public Optional<Double> precision() {
-            var n = independentAccepted + independentRejected;
-            return n < Calibration.MIN_LABELS ? Optional.empty() : Optional.of((double) independentAccepted / n);
-        }
-    }
-
-    static Optional<Figures> figures(Profile p, Map<Calibration.Reviewer, Calibration.Row> rows) {
-        int findings = 0, checked = 0, verified = 0, ia = 0, ir = 0;
-        var any = false;
-        for (var e : rows.entrySet()) {
-            var r = e.getKey();
-            if (!r.harness().equals(p.harness()) || !r.model().equals(p.modelId()) || Kind.Name.of(r.kind()).map(k -> !p.kinds().contains(k)).orElse(true)) continue;
-            var row = e.getValue();
-            any = true;
-            findings += row.findings;
-            checked += row.checked;
-            verified += row.verified;
-            ia += row.independentAccepted;
-            ir += row.independentRejected;
-        }
-        return any ? Optional.of(new Figures(findings, checked, verified, ia, ir)) : Optional.empty();
-    }
-
-    /// `xr profiles [--json]`: every profile with what `xr calib` knows of its model for its kinds.
+    /// `xr profiles [--json]`: every profile.
     public static void list(Flags f) throws IOException {
         var profiles = load();
-        var rows = Calibration.rows(Reviews.history(), Set.of());
         if (f.get("json").isPresent()) {
             var out = new ArrayList<Object>();
             for (var p : profiles) {
@@ -181,16 +154,6 @@ public final class Profiles {
                 m.put("thinking", p.thinking().map(Effort::key).orElse(null));
                 m.put("kinds", p.kindKeys());
                 m.put("notes", p.notes());
-                m.put("calib", figures(p, rows).map(x -> {
-                    var c = new LinkedHashMap<String, Object>();
-                    c.put("findings", x.findings());
-                    c.put("evidenceChecked", x.checked());
-                    c.put("evidenceVerified", x.verified());
-                    c.put("independentAccepted", x.independentAccepted());
-                    c.put("independentRejected", x.independentRejected());
-                    c.put("precision", x.precision().orElse(null));
-                    return (Object) c;
-                }).orElse(null));
                 out.add(m);
             }
             IO.println(Json.write(out));
@@ -201,9 +164,7 @@ public final class Profiles {
             return;
         }
         for (var p : profiles) {
-            var calib = figures(p, rows).map(x -> "findings=" + x.findings() + " evidence=" + x.verified() + "/" + x.checked() + " indep=" + x.independentAccepted() + "/"
-                    + x.independentRejected() + " prec=" + x.precision().map(d -> String.format("%.2f", d)).orElse("n<" + Calibration.MIN_LABELS)).orElse("no findings recorded");
-            System.out.printf("%-16s %-34s %-7s %-16s %s%n", p.name(), p.model(), p.thinking().map(Effort::key).orElse("-"), String.join(",", p.kindKeys()), calib);
+            System.out.printf("%-16s %-34s %-7s %s%n", p.name(), p.model(), p.thinking().map(Effort::key).orElse("-"), String.join(",", p.kindKeys()));
             if (!p.notes().isBlank()) IO.println("  " + p.notes());
         }
     }

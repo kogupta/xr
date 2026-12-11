@@ -7,9 +7,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import xr.chore.Chore;
 import xr.cli.Env;
-import xr.friction.Friction;
-import xr.friction.FrictionKind;
-import xr.friction.FrictionLog;
 import xr.state.Event;
 import xr.state.History;
 import xr.state.ReviewId;
@@ -192,20 +189,10 @@ class EndToEndTest {
         assertTrue(message.contains("<xr-message kind=\"answer\" session=\"" + id + "\" turn=\"1\">"), message);
         assertTrue(message.contains("<answer id=\"Q1\">b &amp; &lt;c&gt;</answer>"), message);
         assertEquals(2, xr("reply", id.value(), "Q1=again").exit(), "no open question any more");
-
-        // each refused reply is friction of its own kind, about the session; the refused ask is a usage error
-        var refused = friction(FrictionKind.REPLY_REFUSED);
-        assertEquals(4, refused.size(), refused.toString());
-        assertTrue(refused.stream().allMatch(o -> o.session().equals(java.util.Optional.of(id)) && o.harness().equals(java.util.Optional.of("fake"))), refused.toString());
-        assertEquals(1, friction(FrictionKind.USAGE_ERROR).size());
-    }
-
-    List<Friction.Occurred> friction(FrictionKind kind) throws IOException {
-        return FrictionLog.of(log()).read().occurrences().stream().filter(o -> o.kind() == kind).toList();
     }
 
     @Test
-    void planQuestionReplyReviseThenAskNeedsOnlyUndisposedFindings() throws Exception {
+    void planQuestionReplyReviseThenAskRecordsDispositions() throws Exception {
         var plan = Files.writeString(home.resolve("PLAN.md"), "1. do it\n" + Files.readString(Path.of("docs/plans/plan-check.md")));
         var revise = """
                 {"status":"done","summary":"two gaps","verdict":{"verdict":"REVISE","summary":"gaps","findings":[\
@@ -222,11 +209,10 @@ class EndToEndTest {
         var revised = xr("reply", id, "Q1=a");
         assertEquals(3, revised.exit(), msg(revised));
         assertTrue(revised.out().contains("F1 major: c1"), msg(revised));
-        assertEquals(2, xr("ask", id, "no dispositions").exit(), "a REVISE needs dispositions");
         var dispositions = Files.writeString(home.resolve("d.md"), "## Dispositions\nF1: accepted - fixed\nF2: rejected - covered\n");
         assertEquals(10, xr("ask", id, "@" + dispositions).exit());
         assertEquals(1, xr("reply", id, "Q1=b").exit(), "turn 4 gives up");
-        // F1 and F2 were disposed after their verdict: the next ask needs no dispositions
+        // a plain ask works too
         var last = xr("ask", id, "carry on");
         assertEquals(0, last.exit(), msg(last));
         var h = history();
@@ -235,7 +221,7 @@ class EndToEndTest {
     }
 
     @Test
-    void reviewVerdictsSetExitAndOpenFindingsNeedDispositions() throws Exception {
+    void reviewVerdictsSetExitAndDispositionsAreOptional() throws Exception {
         Files.writeString(project.resolve("A.java"), "class A {}\n");
         var s = script(turn("s1", "\"final\":" + verdict("REVISE", FINDING)), turn("s1", "\"final\":" + verdict("AGREE", "")),
                 turn("s1", "\"final\":" + verdict("BLOCKED", FINDING)));
@@ -245,10 +231,7 @@ class EndToEndTest {
         var id = session();
         var revised = xr("wait", id.value());
         assertEquals(3, revised.exit(), msg(revised));
-        assertTrue(revised.out().contains("next: xr ask " + id + " @<file with ## Dispositions for F1>"), msg(revised));
-        var refused = xr("ask", id.value(), "no dispositions");
-        assertEquals(2, refused.exit(), msg(refused));
-        assertEquals(1, history().find(id).turns().size());
+        assertTrue(revised.out().contains("next: xr ask " + id + " <follow-up on F1>"), msg(revised));
         var dispositions = Files.writeString(home.resolve("review-dispositions.md"), "## Dispositions\nF1: accepted - fixed\n");
         var agreed = xr("ask", id.value(), "@" + dispositions);
         assertEquals(0, agreed.exit(), msg(agreed));
@@ -266,7 +249,6 @@ class EndToEndTest {
         assertEquals(12, lost.exit(), msg(lost));
         var id = session();
         assertEquals("lost", latest().stateKey());
-        assertEquals(1, friction(FrictionKind.LOST).size());
         var listed = xr("recover");
         assertTrue(listed.out().contains(id + ":1  lost       xr recover --resume " + id), msg(listed));
         var resumed = xr("recover", "--resume", id.value());
@@ -298,9 +280,6 @@ class EndToEndTest {
         var killed = run(impl(s, "--max-time", "2s"));
         assertEquals(124, killed.exit(), msg(killed));
         assertEquals(TurnStatus.TIMEOUT, latest().end().orElseThrow().status());
-        var timeout = friction(FrictionKind.TIMEOUT);
-        assertEquals(1, timeout.size());
-        assertEquals("an impl turn was killed at --max-time 2s", timeout.getFirst().detail());
     }
 
     @Test

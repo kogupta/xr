@@ -22,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/// A state directory in a temporary directory with an in-memory user manager, for in-process tests of launches, slots, the breaker and wait. Sessions are impl sessions in the fake harness; nothing runs.
+/// A state directory in a temporary directory with an in-memory user manager, for in-process tests of launches, slots and wait. Sessions are impl sessions in the fake harness; nothing runs.
 final class TestState {
     final Path state;
     final Path config;
@@ -44,7 +44,7 @@ final class TestState {
     }
 
     Launcher.Request startRequest(Optional<Event.Idem> idem) {
-        return new Launcher.Request(Optional.empty(), HarnessName.FAKE, idem, false, h -> {
+        return new Launcher.Request(Optional.empty(), HarnessName.FAKE, idem, h -> {
             var runDir = Runner.newRunDir(state);
             Files.writeString(runDir.resolve("brief.md"), "brief");
             var kind = new Kind.Impl(new Fake(), Ide.OFF);
@@ -59,8 +59,8 @@ final class TestState {
         return launcher.launch(startRequest(Optional.empty())).orElseThrow();
     }
 
-    Launcher.Request askRequest(ReviewId id, Optional<Event.Idem> idem, boolean resetBreaker, List<Event> before) {
-        return new Launcher.Request(Optional.of(id), HarnessName.FAKE, idem, resetBreaker, h -> {
+    Launcher.Request askRequest(ReviewId id, Optional<Event.Idem> idem, List<Event> before) {
+        return new Launcher.Request(Optional.of(id), HarnessName.FAKE, idem, h -> {
             var review = h.find(id);
             var kind = (Kind.Agent) review.kind();
             return new Launcher.Prepared(new TurnSpec.Agent(review, kind, review.nextTurn(), "go on", Effort.LOW, Duration.ofMinutes(5), Ide.Nav.NONE), before,
@@ -69,7 +69,7 @@ final class TestState {
     }
 
     Launcher.Receipt ask(ReviewId id) throws IOException, InterruptedException {
-        return launcher.launch(askRequest(id, Optional.empty(), false, List.of())).orElseThrow();
+        return launcher.launch(askRequest(id, Optional.empty(), List.of())).orElseThrow();
     }
 
     /// The supervisor's end of a turn: harness exit 0 (or 1 for failure statuses), session `s1`.

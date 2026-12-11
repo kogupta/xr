@@ -51,7 +51,7 @@ class AttentionTest {
     @Test
     void jsonIncludesOnlyTheEndedTurnsVerdict(@TempDir Path dir) throws Exception {
         var s = new TestState(dir);
-        var request = new Launcher.Request(Optional.empty(), xr.harness.HarnessName.FAKE, Optional.empty(), false, h -> {
+        var request = new Launcher.Request(Optional.empty(), xr.harness.HarnessName.FAKE, Optional.empty(), h -> {
             var runDir = Runner.newRunDir(s.state);
             var kind = new Kind.Review(new xr.harness.Fake(), xr.ide.Ide.OFF);
             var review = new Review(xr.state.ReviewId.of(runDir.getFileName().toString()), kind, "/script.json", s.project, List.of(), "t", runDir,

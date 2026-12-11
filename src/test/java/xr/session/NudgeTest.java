@@ -18,11 +18,10 @@ import static org.junit.jupiter.api.Assertions.*;
 /// Every nudge ends with the envelope instructions for its kind's payload, with no template marker left.
 class NudgeTest {
     @ParameterizedTest
-    @ValueSource(strings = {"review", "impl", "plan", "chore"})
+    @ValueSource(strings = {"review", "impl", "plan"})
     void everyNudgeAsksForTheEnvelope(String name, @TempDir Path run) throws Exception {
         var kindName = Kind.Name.of(name).orElseThrow();
-        Kind kind = kindName == Kind.Name.CHORE ? new Kind.Chore()
-                : Kind.agent(kindName, new Omp(), Ide.OFF, Optional.of(new PlanSpec(Path.of("/p/PLAN.md"))), Kind.Access.EDIT);
+        Kind kind = Kind.agent(kindName, new Omp(), Ide.OFF, Optional.of(new PlanSpec(Path.of("/p/PLAN.md"))), Kind.Access.EDIT);
         Runner.writeRunConfig(run, Path.of("/repo"), kind, true);
         var nudge = Files.readString(run.resolve("nudge.md"));
         assertFalse(nudge.contains("{{"), nudge);

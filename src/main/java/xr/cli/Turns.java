@@ -179,7 +179,7 @@ public final class Turns {
             var n = review.nextTurn();
             var limit = maxTime.orElse(review.kind().defaultMaxTime());
             TurnSpec turn = switch (review.kind()) {
-                case Kind.Chore c -> new TurnSpec.Chore(review, n, message, limit);
+                case Kind.Chore c -> throw new UserError("chore sessions are retired; xr no longer runs chores");
                 case Kind.Agent a -> new TurnSpec.Agent(review, a, n, message, thinking(review), limit, navMode.orElseThrow());
             };
             return new Launcher.Prepared(turn, List.of(answer), List.of());
@@ -382,7 +382,7 @@ public final class Turns {
             var n = review.nextTurn();
             var limit = maxTime.orElse(spec.maxTime());
             TurnSpec turn = switch (resumed.kind()) {
-                case Kind.Chore c -> new TurnSpec.Chore(resumed, n, message, limit);
+                case Kind.Chore c -> throw new UserError("chore sessions are retired; xr no longer runs chores");
                 case Kind.Agent a -> new TurnSpec.Agent(resumed, a, n, message, thinking(review), limit, navMode.orElseThrow(),
                         session.isEmpty() ? xr.cli.Commands.newConversation(a.harness()) : Optional.empty());
             };
@@ -407,7 +407,7 @@ public final class Turns {
     static String relaunch(Review review, TurnFile spec) {
         var first = review.runDir().resolve("turn-1-message.md");
         return switch (review.kind()) {
-            case Kind.Chore c -> "xr chore --model " + c.harness().name() + ":" + review.model() + " --project " + review.project() + " " + review.runDir().resolve("brief.md");
+            case Kind.Chore c -> "(chore sessions are retired)";
             case Kind.Agent a -> "xr " + (a instanceof Kind.Plan ? "plan" : a instanceof Kind.Impl ? "impl" : "start") + " --model " + a.harness().name() + ":"
                     + review.model() + " --thinking " + spec.thinking().map(xr.model.Effort::key).orElse("<level>") + " --project " + review.project()
                     + (a instanceof Kind.Plan p ? " --plan " + p.spec().path() : "") + (a.fullAccess() ? " --access full" : "") + " " + first;

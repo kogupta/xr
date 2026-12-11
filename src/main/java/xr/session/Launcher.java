@@ -134,7 +134,6 @@ public final class Launcher {
         Runner.writeRunConfig(runDir, review.project(), review.kind(), nav.ide()); // every turn gets the current nudge and overlay
         var argv = switch (turn) {
             case TurnSpec.Agent a -> a.kind().harness().command(a);
-            case TurnSpec.Chore c -> ((Kind.Chore) review.kind()).harness().command(c);
         };
         var planSha = review.kind() instanceof Kind.Plan p ? Optional.of(Chore.sha256(Files.readAllBytes(p.spec().path()))) : Optional.<String>empty();
         var newSession = turn instanceof TurnSpec.Agent a && review.session().isEmpty() ? a.newSession() : Optional.<SessionId>empty();
@@ -159,7 +158,6 @@ public final class Launcher {
         Supervisor.halt("after-message");
         var settings = switch (turn) {
             case TurnSpec.Agent a -> (Event.TurnSettings) new Event.TurnSettings.Agent(a.thinking(), a.kind().ide());
-            case TurnSpec.Chore c -> new Event.TurnSettings.Chore();
         };
         var opening = n.isFirst()
                 ? Optional.of(new Event.Opening(review.kind(), review.model(), review.project(), review.title(), runDir)) : Optional.<Event.Opening>empty();

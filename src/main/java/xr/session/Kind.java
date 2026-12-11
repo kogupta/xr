@@ -88,7 +88,7 @@ public sealed interface Kind {
         }
     }
 
-    /// A mechanical change in agy that xr verifies itself (nudge-chore.md, see [xr.chore.Chore#verify]). Tests run chores in the fake harness.
+    /// A chore session from an older xr (a mechanical change in agy); still read from the log, never run.
     record Chore(ChoreHarness harness) implements Kind {
         public Chore {
             java.util.Objects.requireNonNull(harness, "harness");
@@ -161,7 +161,7 @@ public sealed interface Kind {
                 case FULL -> "nudge-impl-full.md";
             };
             case Plan p -> "nudge-plan.md";
-            case Chore c -> "nudge-chore.md";
+            case Chore c -> throw new IllegalStateException("chore sessions are retired");
         };
     }
 

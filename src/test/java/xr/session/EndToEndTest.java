@@ -424,31 +424,6 @@ class EndToEndTest {
         assertTrue(t.progress().cancel().isPresent());
     }
 
-    /// A chore in the fake harness whose acceptance command is `acceptance`, in a fresh git repository.
-    List<String> chore(Path script, String acceptance, String... more) throws Exception {
-        for (var cmd : List.of(List.of("git", "init", "-q"), List.of("git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"))) {
-            assertEquals(0, new ProcessBuilder(cmd).directory(project.toFile()).inheritIO().start().waitFor());
-        }
-        Files.writeString(brief, "# a chore\n\n## Files\n\n- out.txt\n\n## Acceptance\n\n```sh\n" + acceptance + "\n```\n");
-        var args = new ArrayList<>(List.of("chore", "--model", "fake:" + script, "--project", project.toString()));
-        args.addAll(List.of(more));
-        args.add(brief.toString());
-        return args;
-    }
-
-    @Test
-    void aCancelDuringPostProcessingKeepsTheHarnessExit() throws Exception {
-        var s = script(turn("s1", "\"write\":{\"out.txt\":\"x\"},\"final\":" + DONE));
-        assertEquals(0, run(chore(s, "sleep 30", "--detach")).exit());
-        var id = session();
-        until("the harness exited", h -> h.find(id).latest().progress().harnessExit().isPresent());
-        var cancelled = xr("cancel", id.value());
-        assertEquals(12, cancelled.exit(), msg(cancelled));
-        var t = history().find(id).latest();
-        assertEquals("cancelled", t.stateKey());
-        assertTrue(t.progress().harnessExit().isPresent());
-    }
-
     @Test
     void aCancelRecordedBeforeTheHarnessExitKeepsBothAndCannotBeFinished() throws Exception {
         var s = script(turn("s1", "\"delay\":2000,\"final\":" + DONE));
@@ -469,16 +444,6 @@ class EndToEndTest {
         var refused = xr("recover", "--finish", id.value());
         assertEquals(2, refused.exit(), msg(refused));
         assertTrue(refused.err().contains("was cancelled"), msg(refused));
-    }
-
-    @Test
-    void aChoreEndingAtItsTimeLimitStillGetsItsVerdictAfterALongAcceptance() throws Exception {
-        var s = script(turn("s1", "\"delay\":2000,\"write\":{\"out.txt\":\"x\"},\"final\":" + DONE));
-        // the acceptance command outlasts the scaled 1 s parsing margin; it has its own budget
-        var done = run(Map.of("XR_PARSE_BUDGET_S", "1", "XR_ACCEPTANCE_TIMEOUT_S", "20"), chore(s, "sleep 3 && test -f out.txt", "--max-time", "3s"));
-        assertEquals(0, done.exit(), msg(done));
-        assertTrue(done.out().contains("verify: PASSED"), msg(done));
-        assertEquals(TurnStatus.DONE, latest().end().orElseThrow().status());
     }
 
     @Test

@@ -86,7 +86,7 @@ class TurnLogFixtureTest {
         }
         assertEquals(List.of(xr.ide.Ide.STRICT), modesRefused(new Codex()));
         assertEquals(List.of(xr.ide.Ide.REQUIRE, xr.ide.Ide.STRICT), modesRefused(new Zcode()));
-        assertEquals(List.of(xr.ide.Ide.REQUIRE, xr.ide.Ide.STRICT), modesRefused(new Agy()));
+        assertEquals(List.of(xr.ide.Ide.STRICT), modesRefused(new Agy()));
     }
 
     static List<xr.ide.Ide> modesRefused(SessionHarness h) {

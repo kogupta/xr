@@ -1,6 +1,5 @@
 package xr.session;
 
-import xr.chore.Chore;
 import xr.envelope.Envelope;
 import xr.json.Json;
 import xr.plan.PlanRounds;
@@ -12,7 +11,6 @@ import xr.state.TurnStatus;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,14 +60,7 @@ public final class PostProcess {
                     case Envelope.Question q -> new Finish(TurnStatus.QUESTION, exit, session, Optional.of(saved), verdict, Optional.empty());
                     case Envelope.Blocked b -> new Finish(TurnStatus.BLOCKED, exit, session, Optional.of(saved), verdict, Optional.empty());
                     case Envelope.Failed f -> new Finish(TurnStatus.FAILED, exit, session, Optional.of(saved), verdict, Optional.empty());
-                    case Envelope.Done d -> {
-                        if (!(review.kind() instanceof Kind.Chore)) yield new Finish(TurnStatus.DONE, exit, session, Optional.of(saved), verdict, Optional.empty());
-                        // the chore's own report is not trusted: xr checks the tree and runs the acceptance command itself
-                        var check = Chore.verify(review.project(), review.runDir(), n.value());
-                        Files.writeString(review.runDir().resolve("turn-" + n + "-verify.txt"), check.report() + "\n");
-                        yield new Finish(check.passed() ? TurnStatus.DONE : TurnStatus.FAILED, exit, session, Optional.of(saved), verdict,
-                                Optional.of(check.report()));
-                    }
+                    case Envelope.Done d -> new Finish(TurnStatus.DONE, exit, session, Optional.of(saved), verdict, Optional.empty());
                 };
             }
         };

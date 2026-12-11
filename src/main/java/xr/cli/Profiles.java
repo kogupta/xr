@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -33,10 +32,8 @@ public final class Profiles {
             if (!(ModelArg.parse(model) instanceof ModelArg.Prefixed)) throw new IllegalArgumentException("profile " + name + ": model reads <harness>:<model>, got " + model);
             kinds = Set.copyOf(kinds);
             if (kinds.isEmpty()) throw new IllegalArgumentException("profile " + name + " lists no kinds");
-            var chore = kinds.contains(Kind.Name.CHORE);
-            if (chore && kinds.size() > 1) throw new IllegalArgumentException("profile " + name + ": a chore profile is for chores only");
-            if (chore && thinking.isPresent()) throw new IllegalArgumentException("profile " + name + ": a chore has no thinking level; the agy model id carries its effort");
-            if (!chore && thinking.isEmpty()) throw new IllegalArgumentException("profile " + name + " has no thinking level");
+            if (kinds.contains(Kind.Name.CHORE)) throw new IllegalArgumentException("profile " + name + ": chore profiles are retired; remove it from the profiles file");
+            if (thinking.isEmpty()) throw new IllegalArgumentException("profile " + name + " has no thinking level");
             if (notes == null) notes = "";
         }
 
@@ -83,7 +80,7 @@ public final class Profiles {
             if (!(o.get("kinds") instanceof Json.Arr(List<Json> ks))) throw new IllegalArgumentException("profile " + name + " has no kinds array");
             for (var k : ks) {
                 var key = k instanceof Json.Str(var s) ? s : String.valueOf(k);
-                kinds.add(Kind.Name.of(key).orElseThrow(() -> new IllegalArgumentException("profile " + name + ": unknown kind " + key + " (review, impl, plan, chore)")));
+                kinds.add(Kind.Name.of(key).orElseThrow(() -> new IllegalArgumentException("profile " + name + ": unknown kind " + key + " (review, impl, plan)")));
             }
             Optional<Effort> thinking;
             try {

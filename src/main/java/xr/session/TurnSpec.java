@@ -34,5 +34,4 @@ public sealed interface TurnSpec {
         }
     }
 
-    record Chore(Review review, TurnNo n, String message, Duration maxTime) implements TurnSpec {}
 }

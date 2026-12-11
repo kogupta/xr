@@ -1,6 +1,5 @@
 package xr.session;
 
-import xr.chore.Chore;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,7 +19,7 @@ public final class Runner {
     /// Extra time after a turn's `--max-time` before xr kills it: omp and agy stop themselves at max-time, codex and claude have no such flag. XR_KILL_GRACE_S (tests) replaces it.
     static final Duration KILL_GRACE = seconds("XR_KILL_GRACE_S").orElse(Duration.ofMinutes(2));
 
-    /// The post-processing budget for parsing and validating a turn's answer, apart from a chore's acceptance command. XR_PARSE_BUDGET_S (tests) replaces it.
+    /// The post-processing budget for parsing and validating a turn's answer. XR_PARSE_BUDGET_S (tests) replaces it.
     static final Duration PARSE_BUDGET = seconds("XR_PARSE_BUDGET_S").orElse(Duration.ofMinutes(2));
 
     /// What `RuntimeMaxSec` adds on top of the budgets: it is only the backstop for a hung supervisor.
@@ -30,9 +29,9 @@ public final class Runner {
         return Optional.ofNullable(System.getenv(env)).filter(s -> !s.isBlank()).map(s -> Duration.ofSeconds(Long.parseLong(s.strip())));
     }
 
-    /// Worker execution and post-processing have separate budgets: parsing and validation, plus a chore's acceptance command.
+    /// Worker execution and post-processing have separate budgets.
     static Duration postBudget(Kind kind) {
-        return kind instanceof Kind.Chore ? PARSE_BUDGET.plus(Chore.ACCEPTANCE_TIMEOUT) : PARSE_BUDGET;
+        return PARSE_BUDGET;
     }
 
     /// The unit's `RuntimeMaxSec`: max-time, kill grace, post-processing budget and the backstop.

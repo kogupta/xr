@@ -60,19 +60,6 @@ class AgyTest {
     }
 
     @Test
-    void choreArgvIsUnchanged() throws Exception {
-        Files.writeString(run.resolve("nudge.md"), "the chore nudge");
-        var agy = new Agy();
-        var first = review(new Kind.Chore(agy), "gemini-pro-orchestrator", Optional.empty());
-        assertEquals(List.of("agy", "--model", "gemini-pro-orchestrator", "--output-format", "stream-json", "--disable-slash-commands",
-                "--print-timeout", "1800s", "-p", "the chore nudge\n---\n\ndo it"),
-                agy.command(new TurnSpec.Chore(first, TurnNo.FIRST, "do it", Duration.ofMinutes(30))));
-        assertEquals(List.of("agy", "--model", "gemini-pro-orchestrator", "--output-format", "stream-json", "--disable-slash-commands",
-                "--print-timeout", "1800s", "--conversation", "conv-1", "-p", "continue"),
-                agy.command(new TurnSpec.Chore(first.withSession(new SessionId("conv-1")), new TurnNo(2), "continue", Duration.ofMinutes(30))));
-    }
-
-    @Test
     void reviewAndPlanPassModePlanAndAddDirsOnInitialAndResumedTurns() throws Exception {
         Files.writeString(run.resolve("nudge.md"), "the nudge");
         var agy = new Agy();

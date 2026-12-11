@@ -77,9 +77,6 @@ class SessionArgsTest {
         assertInstanceOf(Omp.class, ModelArg.forSession("openai-codex/gpt-6.1-sol").harness(), "a bare id runs in omp");
         assertInstanceOf(Codex.class, ModelArg.forSession("codex:gpt-6.1-sol").harness());
         assertInstanceOf(Agy.class, ModelArg.forSession("agy:gemini").harness());
-        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("agy:gemini-3.8-flash-medium").model());
-        assertEquals("gemini-3.8-flash-medium", ModelArg.forChore("gemini-3.8-flash-medium").model());
-        assertThrows(UserError.class, () -> ModelArg.forChore("claude:opus"));
     }
 
     @Test
@@ -131,8 +128,7 @@ class SessionArgsTest {
             assertEquals(2, r.exit(), verb + ": " + r.err());
             assertTrue(r.err().contains("unknown flag --access"), r.err());
         }
-        for (var args : List.of(List.of("chore", "--project", project.toString(), "--access", "full", brief.toString()),
-                List.of("ask", "r1", "msg", "--access", "full"))) {
+        for (var args : List.of(List.of("ask", "r1", "msg", "--access", "full"))) {
             var r = xr.run(args.toArray(String[]::new));
             assertEquals(2, r.exit(), args + ": " + r.err());
             assertTrue(r.err().contains("unknown flag --access"), r.err());
@@ -220,13 +216,6 @@ class SessionArgsTest {
     }
 
     @Test
-    void choreArgs() {
-        var c = SessionArgs.Chore.parse(Flags.parse(List.of("--project", project.toString(), "b.md"), "model", "project", "title", "max-time"));
-        assertEquals("gemini-3.8-flash-medium", c.model());
-        assertEquals(Duration.ofMinutes(30), c.maxTime());
-    }
-
-    @Test
     void askOverridesFitTheSessionKind() {
         var thinking = SessionArgs.Ask.parse(Flags.parse(List.of("r1", "msg", "--thinking", "low"), "thinking", "add-dir", "max-time", "ide"));
         assertEquals(Optional.of("r1"), thinking.id());
@@ -242,7 +231,7 @@ class SessionArgsTest {
         var keep = (SessionArgs.Ask.Turn.Agent) thinking.forKind(new Kind.Impl(new Omp(), Ide.REQUIRE));
         assertEquals(Ide.REQUIRE, keep.kind().ide(), "ask keeps the session's ide mode");
         assertEquals(Optional.of(Effort.LOW), keep.thinking());
-        assertInstanceOf(SessionArgs.Ask.Turn.Chore.class, SessionArgs.Ask.parse(Flags.parse(List.of("msg"), "thinking")).forKind(new Kind.Chore()));
+        assertThrows(UserError.class, () -> SessionArgs.Ask.parse(Flags.parse(List.of("msg"), "thinking")).forKind(new Kind.Chore()), "chore sessions are retired");
         assertThrows(UserError.class, () -> SessionArgs.Ask.parse(Flags.parse(List.of(), "thinking")));
         assertThrows(UserError.class, () -> SessionArgs.Ask.parse(Flags.parse(List.of("a", "b", "c"), "thinking")));
     }

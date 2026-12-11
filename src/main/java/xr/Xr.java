@@ -20,7 +20,7 @@ import static xr.cli.Commands.*;
 /// Every launch requires an explicit, validated model and thinking level; nothing defaults. State is an append-only event log (${XDG_STATE_HOME:-~/.local/state}/xr/reviews.jsonl) plus one omp JSON event log per turn.
 public final class Xr {
     /// Dispatch verbs and help spellings safe to record in the invocation log.
-    public static final List<String> VERBS = List.of("models", "preflight", "facade", "start", "impl", "plan", "chore", "tail", "template", "profiles",
+    public static final List<String> VERBS = List.of("models", "preflight", "facade", "start", "impl", "plan", "tail", "template", "profiles",
             "agy-models", "ask", "reply", "wait", "cancel", "recover", "run-turn", "status", "result", "list", "transfer",
             "help", "--help", "-h");
 
@@ -55,7 +55,6 @@ public final class Xr {
                 case "start" -> { return start(Flags.parse(rest, SESSION_FLAGS), Kind.Name.REVIEW); }
                 case "impl" -> { return start(Flags.parse(rest, SESSION_FLAGS, "access"), Kind.Name.IMPL); }
                 case "plan" -> { return start(Flags.parse(rest, SESSION_FLAGS, "plan"), Kind.Name.PLAN); }
-                case "chore" -> { return chore(Flags.parse(rest, "model", "profile", "project", "title", "max-time", "detach", "json", "idem")); }
                 case "tail" -> tail(Flags.parse(rest, "limit"));
                 case "template" -> {
                     if (rest.isEmpty()) {

@@ -1,12 +1,4 @@
 package xr.harness;
 
-import xr.session.TurnSpec;
-
-import java.io.IOException;
-import java.util.List;
-
-/// A harness that runs chores: agy, or the test harness ([Fake]).
-public sealed interface ChoreHarness extends Harness permits Agy, Fake {
-    /// argv for one chore turn
-    List<String> command(TurnSpec.Chore turn) throws IOException;
-}
+/// A harness that ran chores in an older xr (agy, or the test harness [Fake]); kept so logs with chore sessions still read. xr no longer runs chores.
+public sealed interface ChoreHarness extends Harness permits Agy, Fake {}

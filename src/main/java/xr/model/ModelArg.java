@@ -1,8 +1,6 @@
 package xr.model;
 
 import xr.cli.UserError;
-import xr.harness.Agy;
-import xr.harness.ChoreHarness;
 import xr.harness.Fake;
 import xr.harness.HarnessName;
 import xr.harness.Omp;
@@ -56,21 +54,5 @@ public sealed interface ModelArg {
             throw new UserError("cc-subagent is not a launchable harness; pick an omp, codex, claude, zcode or agy (impl only) model");
         }
         return new ForSession(harness, parsed.model());
-    }
-
-    /// A chore's harness with the model it runs.
-    record ForChore(ChoreHarness harness, String model) {}
-
-    /// The agy model of a chore: a prefix must be `agy:` (or `fake:` in tests).
-    static ForChore forChore(String arg) {
-        var parsed = parse(arg);
-        if (parsed instanceof Prefixed(var h, var m) && h == HarnessName.FAKE) {
-            Fake.check();
-            return new ForChore(new Fake(), m);
-        }
-        if (parsed instanceof Prefixed(var h, var m) && h != HarnessName.AGY) {
-            throw new UserError("--model " + h.key() + ":" + m + " does not match this command; it takes agy: or a bare id");
-        }
-        return new ForChore(new Agy(), parsed.model());
     }
 }

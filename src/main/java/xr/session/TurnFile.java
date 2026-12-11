@@ -76,7 +76,7 @@ public record TurnFile(Kind.Name kind, HarnessName harness, Optional<Path> plan,
         var r = review.withAddDirs(addDirs);
         return switch (r.kind()) {
             case Kind.Agent a -> new TurnSpec.Agent(r, a, n, messageText, thinking.orElseThrow(), maxTime, nav, harnessSession);
-            case Kind.Chore c -> new TurnSpec.Chore(r, n, messageText, maxTime);
+            case Kind.Chore c -> throw new xr.cli.UserError("chore sessions are retired; xr no longer runs chores");
         };
     }
 }

@@ -1,6 +1,5 @@
 package xr.harness;
 
-import xr.cli.UserError;
 import xr.ide.Ide;
 import xr.model.ModelCatalog;
 import xr.session.Kind;
@@ -26,10 +25,6 @@ public record Agy() implements ChoreHarness, SessionHarness {
 
     public List<String> command(TurnSpec.Agent turn) throws IOException {
         return command(turn, turn.review().model() + "-" + turn.thinking().key(), !turn.kind().edits());
-    }
-
-    public List<String> command(TurnSpec.Chore turn) throws IOException {
-        return command(turn, turn.review().model(), false);
     }
 
     /// agy has no system-prompt flag, so the nudge leads the first message; resumed turns go to the same conversation by id (never `-c`, which continues the workspace's newest one). Non-edit sessions pass `--mode plan`, and all `review.addDirs()` are forwarded via `--add-dir` on initial and resumed turns. `-p` takes the prompt as its value, so it comes last.

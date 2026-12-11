@@ -1,10 +1,10 @@
 # xr
 
-xr drives resumable code reviews, plan reviews and implementation sessions through omp, Codex, Claude or zcode, plus implementation sessions and mechanically verified chores through agy. Each session has its own run directory, saved prompts and per-turn JSON event logs. Follow-up questions resume the same conversation. Every turn runs as a transient systemd user unit and ends with one JSON envelope, so an orchestrator can launch turns detached, wait for them, and answer a worker's questions. The skill that tells an agent when to use xr lives in the sibling dotfiles repository at `dotfiles/home_dir/.agents/skills/xr`.
+xr drives resumable code reviews, plan reviews and implementation sessions through omp, Codex, Claude or zcode, plus implementation, review and plan sessions through agy. Each session has its own run directory, saved prompts and per-turn JSON event logs. Follow-up questions resume the same conversation. Every turn runs as a transient systemd user unit and ends with one JSON envelope, so an orchestrator can launch turns detached, wait for them, and answer a worker's questions. The skill that tells an agent when to use xr lives in the sibling dotfiles repository at `dotfiles/home_dir/.agents/skills/xr`.
 
 The zcode harness runs the OSS-built runtime (`~/.zcode-cli/runtime/zcode.cjs`) headlessly, the way zcode-cli does: model and thinking level ride a per-run snapshot of the personal provider config, reviews run with Edit/Write disallowed, and auth is the credential store shared with the ZCode desktop app (zcode sessions also appear in the desktop session history). It has no IDE facade wiring yet: `--ide require`/`strict` refuse, `auto` runs without IDE tools. Reviews run in the runtime's default permissive mode with Edit/Write denied via `--disallowed-tools`; git writes are forbidden by the nudge, not by tool permissions — claude's deny rules and codex's read-only sandbox are stricter.
 
-The agy harness supports `xr impl --model agy:gemini-4-neon --thinking medium` and `agy:gemini-4-hydrogen --thinking high`. The session catalog groups effort-suffixed ids into base models and thinking levels; ids without an effort suffix remain available to chores only. agy refuses reviews, plan reviews, `--access full`, and `--ide require`/`strict`; `--ide auto` runs without IDE tools. Its first prompt starts with the nudge, its envelope comes from the last fenced JSON block, and follow-ups use `--conversation <id>`. Detached launches, wait, ask, reply, cancel and recover use the same session lifecycle as the other harnesses.
+The agy harness supports `xr impl --model agy:gemini-4-neon --thinking medium` and `agy:gemini-4-hydrogen --thinking high`. The session catalog groups effort-suffixed ids into base models and thinking levels; agy refuses `--access full` and `--ide strict`; reviews and plans run with `--mode plan`. Its first prompt starts with the nudge, its envelope comes from the last fenced JSON block, and follow-ups use `--conversation <id>`. Detached launches, wait, ask, reply, cancel and recover use the same session lifecycle as the other harnesses.
 
 ## Commands
 
@@ -12,17 +12,16 @@ The agy harness supports `xr impl --model agy:gemini-4-neon --thinking medium` a
 - `xr start --model <harness:model> --thinking <level> --project <abs dir> <brief.md>`: start a code review.
 - `xr impl [--access edit|full]`: the same session flags, with editing allowed. With `--access edit` (the default) the session instructions forbid commits; with `--access full` the session may run any command and commit on the current branch (below).
 - `xr plan`: review a plan with structured verdicts and finding dispositions (below).
-- `xr chore --project <abs git dir> <brief.md>`: run an agy chore; the brief must declare `## Files` and a fenced shell command under `## Acceptance`. xr checks changed-file scope, unchanged HEAD/branch and acceptance after every turn that ends done.
 - `xr ask <id> <message | @file>`: continue a session whose latest turn is terminal.
 - `xr reply <id> [--turn N] Q1="..." Q2=@file`: answer the questions the latest turn asked, and resume the session with the answers.
 - `xr wait <id>[:<turn>]... [--for end|attention] [--any|--all] [--timeout 45m] [--json]`: block until turns settle.
 - `xr cancel <id>`: stop the latest turn.
 - `xr recover [--finish <id> | --resume <id>]`: record lost turns and list what to continue; finish or resume one.
 - `xr list [--json [--orchestrator <claude session id>] [--owner <owner>] [--attention]]`, `xr status <id>`, `xr result <id>` and `xr tail <id> [--limit N]`: inspect sessions and their output.
-- `xr profiles [--json]`: the named model and thinking bundles; `--profile <name>` on `start`, `impl`, `plan`, `chore` and `ask` stands for `--model` and `--thinking`.
+- `xr profiles [--json]`: the named model and thinking bundles; `--profile <name>` on `start`, `impl`, `plan` and `ask` stands for `--model` and `--thinking`.
 - `xr template handoff|advisor [--title <t>]`: print a brief template.
 
-The launching verbs (`start`, `impl`, `plan`, `chore`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). Run `xr` without arguments for the full command syntax.
+The launching verbs (`start`, `impl`, `plan`, `ask`, `reply`, `recover --resume`) take `--detach`, which returns at once with a receipt, `--json`, which prints the receipt as `{id, turn, unit, state, next}` (`next` is the command to run next, normally `xr wait <id>:<turn>`), and `--idem <key>` (below). Run `xr` without arguments for the full command syntax.
 
 ## Orchestrator ownership
 
@@ -45,7 +44,7 @@ Explicitly adopt a legacy unowned session with `xr transfer adopt "$id" --transf
 
 ## Turn lifecycle
 
-Every turn, foreground or detached, runs as a transient systemd user service named `xr-<id>-t<n>.service`. The launcher records a `launch` event and runs `systemd-run --user` inside one state transaction; the unit's main process is `xr run-turn <id> <n>`, the supervisor. It reads the turn's spec (`runs/<id>/turn-<n>-spec.json`, checked against the sha-256 in the `launch` event), records `start`, runs the harness with stdout to `turn-<n>.jsonl` and stderr to `turn-<n>.err`, kills it at `--max-time` plus a grace period, records `harness-exit`, then parses the turn log, validates the envelope, verifies a chore, and records the verdict and the terminal `end` in one decision. The unit's own output goes to the journal: `journalctl --user -u xr-<id>-t<n>.service`. A foreground command waits for its unit in-process; killing it does not stop the turn, `xr cancel` does.
+Every turn, foreground or detached, runs as a transient systemd user service named `xr-<id>-t<n>.service`. The launcher records a `launch` event and runs `systemd-run --user` inside one state transaction; the unit's main process is `xr run-turn <id> <n>`, the supervisor. It reads the turn's spec (`runs/<id>/turn-<n>-spec.json`, checked against the sha-256 in the `launch` event), records `start`, runs the harness with stdout to `turn-<n>.jsonl` and stderr to `turn-<n>.err`, kills it at `--max-time` plus a grace period, records `harness-exit`, then parses the turn log, validates the envelope, and records the verdict and the terminal `end` in one decision. The unit's own output goes to the journal: `journalctl --user -u xr-<id>-t<n>.service`. A foreground command waits for its unit in-process; killing it does not stop the turn, `xr cancel` does.
 
 A turn's state derives from its events and, while it has no terminal event, its unit:
 
@@ -61,7 +60,7 @@ A turn's state derives from its events and, while it has no terminal event, its 
 
 Stall detection applies to the harnesses that stream their turn log (claude, codex, omp). zcode writes one final object and agy reports no progress, so their turns are bounded only by `--max-time`, and `xr wait --json` reports `progress: "unobserved"` for them. Liveness comes from systemd, never from heartbeats. Any observer (a launcher, `xr wait`, `xr cancel`, `xr recover`) that finds an open turn whose unit is gone records `lost`.
 
-The supervisor decides a turn's end status once, in this order: timeout; a non-zero harness exit (harness-failed when the turn log holds no session id and no event the harness parser can read, else failed; the harness code stays in `end.exit`); a missing or malformed envelope; the envelope's status failed, blocked or question; for a done chore, a verification failure (failed); else done.
+The supervisor decides a turn's end status once, in this order: timeout; a non-zero harness exit (harness-failed when the turn log holds no session id and no event the harness parser can read, else failed; the harness code stays in `end.exit`); a missing or malformed envelope; the envelope's status failed, blocked or question; else done.
 
 `xr wait` settles a target when its turn is terminal, and with `--for attention` (the default) also when it stalls; with `--for end` it reports a stall on stderr once and goes on waiting. A target is `<id>:<turn>` or `<id>`, the session's latest turn when the wait starts. `--any` (the default) returns when one target has settled, with the exit code of the first settled target in argument order; `--all` returns when every target has, with the first non-zero code in argument order. `--timeout` exits 14 and lists every target's state; it changes no turn. Run it as a background command: it wakes on every change to the event log (inotify) and checks units every 5 seconds.
 
@@ -76,7 +75,7 @@ One table for `xr wait` and for the foreground launching commands:
 | code | meaning |
 |---|---|
 | 0 | done; plan or review verdict AGREE |
-| 1 | failed: worker status failed, harness non-zero exit, harness-failed, launch-failed, chore verification failed |
+| 1 | failed: worker status failed, harness non-zero exit, harness-failed, launch-failed |
 | 2 | usage error, or a refusal before any turn starts |
 | 3 | plan or review verdict REVISE |
 | 4 | plan or review verdict BLOCKED |
@@ -99,7 +98,7 @@ Every turn ends with one JSON object, as structured output (codex `--output-sche
 {"status": "done", "summary": "what was done, found and left", "verdict": null, "questions": null, "blocked": null, "report": {"files_modified": ["src/A.java"], "report_path": null}}
 ```
 
-`status` is done, question, blocked or failed. A done plan or review turn carries a `verdict` (the plan-verdict object below), a done impl or chore turn a `report`; a question turn carries `questions` (`[{"id": "Q1", "question": "...", "options": [...], "blocks": "..."}]`), a blocked turn `blocked` (`{"reason": "auth|approval|missing-input|environment|other", "detail": "..."}`), and a failed impl or chore turn may carry the `report` of what it touched. Every other key is null or absent. A bare plan-verdict object with no `status` on a plan or review turn reads as done with that verdict. xr saves the envelope as `runs/<id>/turn-<n>-envelope.json`.
+`status` is done, question, blocked or failed. A done plan or review turn carries a `verdict` (the plan-verdict object below), a done impl turn a `report`; a question turn carries `questions` (`[{"id": "Q1", "question": "...", "options": [...], "blocks": "..."}]`), a blocked turn `blocked` (`{"reason": "auth|approval|missing-input|environment|other", "detail": "..."}`), and a failed impl turn may carry the `report` of what it touched. Every other key is null or absent. A bare plan-verdict object with no `status` on a plan or review turn reads as done with that verdict. xr saves the envelope as `runs/<id>/turn-<n>-envelope.json`.
 
 When a turn ends with questions, `xr reply <id> Q1="..." Q2=@file` must answer each open question exactly once; a missing, unknown, duplicate or empty answer, a stale `--turn N`, or a session with no open question is refused before anything is written. The reply records the answers and launches the next turn in one decision, with the message `<xr-message kind="answer" session="<id>" turn="<n>"><answer id="Q1">...</answer></xr-message>`. `xr ask` on a session whose latest turn asked is refused. An `xr ask` message reaches the worker XML-escaped as `<xr-message kind="follow-up" session="<id>" turn="<n>">...</xr-message>`, where `n` is the turn it follows. Question ids are letters, digits, `.`, `_` and `-`, starting with a letter or digit, so each fits a `Q1=` argument.
 
@@ -108,11 +107,10 @@ When a turn ends with questions, `xr reply <id> Q1="..." Q2=@file` must answer e
 `${XDG_CONFIG_HOME:-~/.config}/xr/profiles.json` names bundles of a model, a thinking level and the kinds each is for, with notes on when to use it:
 
 ```json
-{"profiles": [{"name": "review", "model": "codex:gpt-6.1-sol", "thinking": "medium", "kinds": ["review"], "notes": "default code reviewer"},
-              {"name": "chore", "model": "agy:gemini-3.8-flash-medium", "thinking": null, "kinds": ["chore"], "notes": "agy chores"}]}
+{"profiles": [{"name": "review", "model": "codex:gpt-6.1-sol", "thinking": "medium", "kinds": ["review"], "notes": "default code reviewer"}]}
 ```
 
-`model` is `<harness>:<model>`; a chore profile has no thinking level and no other kind. `--profile <name>` on a launching verb stands for the profile's `--model` and `--thinking`, which xr validates against the live model list as it does typed flags. A typed `--model` or `--thinking` next to `--profile` is a usage error, and so is a kind the profile does not list. On `xr ask` the profile must run the session's own model, since an ask keeps the model; it sets the thinking level. `--idem` hashes the flags as typed, so a replay does not depend on the profile file. `xr profiles` lists each profile with its model, thinking level, kinds and notes. The peer-guard mod asks for model and effort before a launch with a raw `--model` or `--thinking`, and not before one that names a profile.
+`model` is `<harness>:<model>`; a profile with the retired kind `chore` is refused. `--profile <name>` on a launching verb stands for the profile's `--model` and `--thinking`, which xr validates against the live model list as it does typed flags. A typed `--model` or `--thinking` next to `--profile` is a usage error, and so is a kind the profile does not list. On `xr ask` the profile must run the session's own model, since an ask keeps the model; it sets the thinking level. `--idem` hashes the flags as typed, so a replay does not depend on the profile file. `xr profiles` lists each profile with its model, thinking level, kinds and notes. The peer-guard mod asks for model and effort before a launch with a raw `--model` or `--thinking`, and not before one that names a profile.
 
 ## Claude Code integration
 
@@ -129,7 +127,7 @@ A session runs one turn at a time: a launch is refused (exit 2) while the sessio
 
 `--idem <key>` makes a launch idempotent: the key is stored in the `launch` event of the transaction that checks it, together with a sha-256 of the request (verb, flags, brief or message content). A retried call with the same key and request prints the first launch's receipt with its current state and exits 0 without launching, before the verb validates the model, asks for IntelliJ or checks anything else; the same key with another request exits 2.
 
-Herdr can manage multiple interactive agents in terminal panes, but it does not replace xr's plan-verdict/disposition protocol, chore acceptance checks or harness-specific IDE configuration.
+Herdr can manage multiple interactive agents in terminal panes, but it does not replace xr's plan-verdict protocol or harness-specific IDE configuration.
 
 ## Install
 
@@ -149,7 +147,7 @@ Invocations other than `run-turn` record one line on completion or `exit: "termi
 
 ## Plan review
 
-`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself. Each turn that ends done carries a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. A turn may also ask questions (exit 10), which `xr reply` answers without dispositions. agy runs implementation sessions and chores, so `start` and `plan` refuse an `agy:` model.
+`xr plan` reviews a plan file with a read-only reviewer. It takes the flags of `xr start` plus `--plan <abs path>`, which the reviewer reads itself. Each turn that ends done carries a verdict: AGREE, REVISE or BLOCKED. REVISE and BLOCKED carry findings, and AGREE carries none. A malformed answer, such as a missing JSON block or AGREE with findings, exits 5 and is never read as AGREE. A turn may also ask questions (exit 10), which `xr reply` answers without dispositions. agy reviews and plans run with `--mode plan`.
 
 A plan review runs until the reviewer agrees or blocks; there is no round limit, so stop when the remaining findings are not worth another round. After a REVISE, xr prints the open finding ids and a suggested `xr ask`. Any follow-up message works; an optional `## Dispositions` section records your decision on the findings it names, one line each:
 
@@ -169,13 +167,13 @@ Evidence cites `path:line` and quotes the code there. When xr records a verdict,
 
 ## Event log
 
-`reviews.jsonl` holds one JSON object per line: `launch` (with `orchestrator` since 2026-11-10), `start`, `harness-exit` and `end` per turn, `lost` and `cancel` when they happen, `verdict` per review or plan round, `dispositions` with the `xr ask` that answers a round, `answer` with the `xr reply` that answers a turn's questions, `breaker-reset` and `label` (both from older versions of xr; still read, no longer written). A decision of several events (an answer and its launch, a verdict and its end) is one `{"ev":"batch","events":[...]}` line, so it is in the log completely or not at all. Every shape xr has written still reads: a `start` without a `launch` is a turn from before units, whose liveness is its pid, and an `end` without `status` is done for exit 0 and failed otherwise. A line that does not parse, or does not fit its session (a later turn with no turn-1 start, an agent turn in a chore, a transition the turn state machine does not allow), is skipped, and every command that reads the log prints one warning with the count and the first line numbers. An unterminated last line is a write in progress and is ignored without a warning.
+`reviews.jsonl` holds one JSON object per line: `launch` (with `orchestrator` since 2026-11-10), `start`, `harness-exit` and `end` per turn, `lost` and `cancel` when they happen, `verdict` per review or plan round, `dispositions` with the `xr ask` that answers a round, `answer` with the `xr reply` that answers a turn's questions, `breaker-reset` and `label` (both from older versions of xr; still read, no longer written). A decision of several events (an answer and its launch, a verdict and its end) is one `{"ev":"batch","events":[...]}` line, so it is in the log completely or not at all. Every shape xr has written still reads: a `start` without a `launch` is a turn from before units, whose liveness is its pid, and an `end` without `status` is done for exit 0 and failed otherwise. A line that does not parse, or does not fit its session (a later turn with no turn-1 start, a transition the turn state machine does not allow), is skipped, and every command that reads the log prints one warning with the count and the first line numbers. An unterminated last line is a write in progress and is ignored without a warning.
 
 ## IDE navigation
 
 `--ide auto|require|strict|off` controls the IntelliJ facade (`idea-facade4j`) for `start`, `impl`, `plan` and `ask`. The project needs a `.mcp.json` that registers the facade. With `auto` (the default), xr wires the facade when that file exists and IntelliJ answers. With `require`, xr refuses to start without it. With `strict`, xr also takes the shell search tools away: omp gets `--tools=read` (or `read,edit,write` for impl), and claude loses Grep and Glob and keeps only the allowed Bash rules. Use `strict` for a model that keeps using grep and sed when the facade is there. Codex always keeps its shell, so `--ide strict` on codex is a usage error.
 
-Codex gets the facade through `-c mcp_servers.idea-facade4j.*` overrides built from the project's `.mcp.json`, with the read-only facade tools for a review and the edit tools added for impl. Chores never get the facade.
+Codex gets the facade through `-c mcp_servers.idea-facade4j.*` overrides built from the project's `.mcp.json`, with the read-only facade tools for a review and the edit tools added for impl.
 
 ## Impl access
 
@@ -187,7 +185,7 @@ Codex gets the facade through `-c mcp_servers.idea-facade4j.*` overrides built f
 
 For every harness, full access relies on the instructions to keep the session off the remote, on its branch and off published history. Claude's deny list is a best-effort backstop that holds exact prefixes only, so forms with global options (`git -C . push`), reordered flags (`git commit -m x --amend`), aliases or scripts escape it; a glob before the subcommand would also match commit messages. The nudge is the guard for every harness.
 
-`--access full` with `--ide strict` is a usage error: strict takes the shell away from omp and leaves the facade as claude's only search, and full access is a shell that runs any command. `start`, `plan`, `chore` and `ask` take no `--access` flag. Event logs written before `--access` existed read as `edit`.
+`--access full` with `--ide strict` is a usage error: strict takes the shell away from omp and leaves the facade as claude's only search, and full access is a shell that runs any command. `start`, `plan` and `ask` take no `--access` flag. Chore sessions from older xr versions still read from the log; xr no longer runs them. Event logs written before `--access` existed read as `edit`.
 
 ## Dry run
 

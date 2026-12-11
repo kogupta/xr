@@ -131,8 +131,7 @@ class EventCodecTest {
         // an ide mode the harness refuses
         bad(startLine("review", "codex", ",\"thinking\":\"high\",\"ide\":\"strict\""), "codex");
         bad(startLine("review", "zcode", ",\"thinking\":\"high\",\"ide\":\"require\""), "zcode");
-        // agy runs no agent sessions; a plan needs its plan file
-        bad(startLine("review", "agy", ",\"thinking\":\"high\""), "agy");
+        // a plan needs its plan file
         bad(startLine("plan", "claude", ",\"thinking\":\"high\""), "plan file");
         bad(startLine("review", "nope", ",\"thinking\":\"high\""), "unknown harness");
         bad(startLine("review", "omp", ",\"thinking\":\"galaxy\""), "thinking");

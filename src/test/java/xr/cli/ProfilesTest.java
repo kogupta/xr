@@ -37,8 +37,7 @@ class ProfilesTest {
                 {"profiles": [
                   {"name": "fake-review", "model": "fake:%s", "thinking": "high", "kinds": ["review", "plan"], "notes": "for tests"},
                   {"name": "fake-impl", "model": "fake:%s", "thinking": "low", "kinds": ["impl"], "notes": ""},
-                  {"name": "sub", "model": "cc-subagent:claude-opus-5-5", "thinking": "high", "kinds": ["review"], "notes": "recorded subagents"},
-                  {"name": "chore", "model": "agy:gemini-3.8-flash-medium", "kinds": ["chore"], "notes": "agy chores"}
+                  {"name": "sub", "model": "cc-subagent:claude-opus-5-5", "thinking": "high", "kinds": ["review"], "notes": "recorded subagents"}
                 ]}
                 """.formatted(script, script));
     }
@@ -82,7 +81,6 @@ class ProfilesTest {
         var missing = xr.run(DRY, "", "start", "--profile", "nope", "--project", project.toString(), brief.toString());
         assertEquals(2, missing.exit());
         assertTrue(missing.err().contains("no profile nope"), missing.err());
-        assertEquals(2, xr.run(DRY, "", "chore", "--profile", "fake-review", "--project", project.toString(), brief.toString()).exit());
     }
 
     @Test
@@ -104,9 +102,9 @@ class ProfilesTest {
         assertTrue(text.out().contains("fake-review") && text.out().contains("for tests"), text.out());
         assertTrue(text.out().lines().anyMatch(l -> l.startsWith("sub ") && l.contains("cc-subagent:claude-opus-5-5") && l.contains("review")), text.out());
         var json = (Json.Arr) Json.parse(xr.run("profiles", "--json").out().strip());
-        var chore = json.items().stream().map(Json.Obj.class::cast).filter(o -> "chore".equals(o.str("name"))).findFirst().orElseThrow();
-        assertNull(chore.str("thinking"));
-        assertEquals("agy chores", chore.str("notes"));
+        var sub = json.items().stream().map(Json.Obj.class::cast).filter(o -> "sub".equals(o.str("name"))).findFirst().orElseThrow();
+        assertEquals("high", sub.str("thinking"));
+        assertEquals("recorded subagents", sub.str("notes"));
     }
 
     @Test

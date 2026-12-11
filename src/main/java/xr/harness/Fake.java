@@ -41,10 +41,6 @@ public record Fake() implements SessionHarness, ChoreHarness {
         return argv(turn.review(), turn.n().value());
     }
 
-    public List<String> command(TurnSpec.Chore turn) {
-        return argv(turn.review(), turn.n().value());
-    }
-
     static List<String> argv(Review review, int n) {
         var cmd = new ArrayList<>(List.of(Env.java(), "-cp", Env.classpath(), FakeWorker.class.getName(), review.model(), String.valueOf(n)));
         review.session().ifPresent(s -> cmd.addAll(List.of("--resume", s.value())));

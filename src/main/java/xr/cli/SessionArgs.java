@@ -1,7 +1,5 @@
 package xr.cli;
 
-import xr.harness.Agy;
-import xr.harness.ChoreHarness;
 import xr.ide.Ide;
 import xr.model.Effort;
 import xr.model.ModelArg;
@@ -45,22 +43,6 @@ public final class SessionArgs {
         }
     }
 
-    /// `xr chore`: an agy model, a git project and a time limit; no thinking level and no ide mode.
-    public record Chore(ChoreHarness harness, String model, Path project, Duration maxTime, Optional<String> title, String brief) {
-        /// The agy model for chores unless `--model` says otherwise (owner's choice, 2026-10-02).
-        static final String DEFAULT_MODEL = "gemini-3.8-flash-medium";
-
-        public static Chore parse(Flags f) {
-            var chosen = f.get("model").map(ModelArg::forChore).orElse(new ModelArg.ForChore(new Agy(), DEFAULT_MODEL));
-            var project = Args.projectDir(f, "absolute path of the git repo to work in");
-            if (f.positional().size() != 1) {
-                throw new UserError("chore takes exactly one brief file (or - for stdin)");
-            }
-            var maxTime = f.get("max-time").map(Args::maxTime).orElse(new Kind.Chore().defaultMaxTime());
-            return new Chore(chosen.harness(), chosen.model(), project, maxTime, f.get("title"), f.positional().getFirst());
-        }
-    }
-
     /// `xr ask`: the session (default the last one), the message and the per-turn overrides.
     public record Ask(Optional<String> id, String message, Optional<Effort> thinking, Optional<Ide> ide, List<Path> addDirs, Optional<Duration> maxTime) {
         public Ask {
@@ -77,16 +59,10 @@ public final class SessionArgs {
                     f.get("max-time").map(Args::maxTime));
         }
 
-        /// What this ask may change for a session of `kind`: a chore takes neither `--thinking` nor `--ide`.
+        /// What this ask may change for a session of `kind`; a chore session (older xr) is refused.
         public Turn forKind(Kind kind) {
             return switch (kind) {
-                case Kind.Chore c -> {
-                    if (thinking.isPresent()) {
-                        throw new UserError("a chore has no --thinking: the agy model id carries its effort; start a new chore with another --model");
-                    }
-                    if (ide.isPresent()) throw new UserError("a chore has no --ide: it runs in agy without IDE tools");
-                    yield new Turn.Chore();
-                }
+                case Kind.Chore c -> throw new UserError("chore sessions are retired; xr no longer runs chores");
                 case Kind.Agent a -> {
                     ide.ifPresent(Commands::warnIfNoIde);
                     yield new Turn.Agent(a.withIde(ide.orElse(a.ide())), thinking);
@@ -96,8 +72,6 @@ public final class SessionArgs {
 
         /// The turn settings an ask resolves to.
         public sealed interface Turn {
-            record Chore() implements Turn {}
-
             /// `kind` carries the ide mode for this and later turns; an absent `thinking` keeps the last turn's.
             record Agent(Kind.Agent kind, Optional<Effort> thinking) implements Turn {}
         }

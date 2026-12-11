@@ -1,9 +1,5 @@
 package xr.cli;
 
-import xr.chore.Chore;
-import xr.envelope.Envelope;
-import xr.envelope.MalformedEnvelope;
-import xr.harness.AgyModels;
 import xr.harness.Claude;
 import xr.harness.Omp;
 import xr.harness.SessionHarness;
@@ -15,7 +11,6 @@ import xr.model.Effort;
 import xr.model.ModelCache;
 import xr.plan.Disposition;
 import xr.plan.FindingId;
-import xr.plan.PlanSpec;
 import xr.session.Attention;
 import xr.session.Kind;
 import xr.session.Launcher;
@@ -24,7 +19,6 @@ import xr.session.Review;
 import xr.session.Reviews;
 import xr.session.TurnSpec;
 import xr.session.Waiter;
-import xr.state.AgentRef;
 import xr.state.Event;
 import xr.state.EventCodec;
 import xr.state.ReviewId;
@@ -82,7 +76,7 @@ public final class Commands {
                                                      auto runs without. codex takes no strict: its shell reads files
                   xr impl  (same flags as start; --max-time defaults to 90m) [--access edit|full]
                            --model [omp:<provider/id> | codex:<id> | claude:<alias> | zcode:<provider/id> | agy:<base>]
-                           agy runs implementation sessions and chores; start/plan and --access full refuse agy
+                           agy runs implementation, review and plan sessions; --access full refuses agy
                            an implementation session: may edit the project, never commits; a claude impl brief needs
                            a "## Build" section with the build and test command. --access full (kept for every later turn):
                            may run any command, commit and merge into the current branch, never push, switch branches or rewrite
@@ -96,14 +90,10 @@ public final class Commands {
                            After a REVISE, follow up with `xr ask <id> <message>`; an optional "## Dispositions" section records
                            `F1: accepted|rejected|superseded|fix|defer|reject - <reason>` for the findings it addresses.
                   xr profiles [--json]                       the named model+thinking bundles of ~/.config/xr/profiles.json;
-                                             --profile <name> on start, impl, plan, chore and ask
+                                             --profile <name> on start, impl, plan and ask
                                              stands for its --model and --thinking (a typed --model or --thinking with it is an error)
                   xr template handoff|advisor [--title <t>]   a brief to fill in
                   xr tail [<id>] [--limit 20]               the latest turn's tool calls and messages, one line each
-                  xr chore [--model [agy:]<agy model>] --project <abs git dir> [--title <t>] [--max-time 30m] <brief.md | ->
-                           a mechanical chore in agy (default model gemini-3.8-flash-medium, no IDE tools); the brief
-                           needs a "## Files" list (paths/globs) and a "## Acceptance" ```sh block. After every turn xr
-                           checks: HEAD and branch unchanged, only listed files changed, acceptance exits 0 (exit 1 if not)
                   xr agy-models [--refresh]                  agy model list, cached 30 days; --refresh reloads it
                   xr preflight --project <abs dir>             check IntelliJ + facade without launching a model
                   xr ask [<id>] <message | @file> [--thinking <level>] [--add-dir <abs>,...] [--max-time 45m|90m] [--ide auto|require|strict|off]
@@ -117,7 +107,7 @@ public final class Commands {
                   xr cancel <id>                             stop the latest turn's unit (exit 12 once cancelled)
                   xr recover [--finish <id> | --resume <id>]   record lost turns and list what to continue; --finish records the end
                                              of a turn whose supervisor died after the harness exited; --resume launches the next turn
-                launching verbs (start, impl, plan, chore, ask, reply, recover --resume) run each turn as a systemd user unit and wait
+                launching verbs (start, impl, plan, ask, reply, recover --resume) run each turn as a systemd user unit and wait
                 for it; --detach returns at once with a receipt, --json prints it as {id, turn, unit, state, next}, --idem <key> makes a
                 retried call return the first launch's receipt.
                 exit codes: 0 done (plan or review AGREE), 1 failed, 2 usage or refusal, 3 plan or review REVISE, 4 plan or review BLOCKED, 5 malformed, 10 question,
@@ -174,29 +164,6 @@ public final class Commands {
     /// The conversation id xr picks for a harness that takes one on a first turn: claude's `--session-id`.
     static Optional<SessionId> newConversation(xr.harness.Harness harness) {
         return harness instanceof Claude ? Optional.of(new SessionId(UUID.randomUUID().toString())) : Optional.empty();
-    }
-
-    /// A chore runs in agy: no IDE, no thinking flag (the agy model id carries its effort), and xr checks the result itself after every turn (see [Chore#verify]).
-    public static int chore(Flags typed) throws IOException, InterruptedException {
-        var opts = Turns.Options.parse(typed);
-        var brief = typed.positional().size() == 1 ? readArg(typed.positional().getFirst(), true) : "";
-        var idem = opts.idem("chore", typed, List.of(brief));
-        var replayed = Turns.replayed(idem, opts);
-        if (replayed.isPresent()) return replayed.get();
-        var args = SessionArgs.Chore.parse(Profiles.expand(typed, Kind.Name.CHORE));
-        var model = args.model();
-        if (args.harness() instanceof xr.harness.Agy && !AgyModels.load().contains(model) && !(ModelCache.expire("agy") && AgyModels.load().contains(model))) {
-            throw new UserError("unknown agy model '" + model + "'; valid:\n  " + String.join("\n  ", AgyModels.load()));
-        }
-        Chore.parse(brief); // refuses a brief without Files and Acceptance before any model turn
-        return Turns.launch(new Launcher.Request(Optional.empty(), args.harness().id(), idem, h -> {
-            var runDir = newRunDir(Reviews.STATE);
-            Files.writeString(runDir.resolve("brief.md"), brief);
-            Chore.Baseline.capture(args.project()).save(runDir);
-            var review = new Review(ReviewId.of(runDir.getFileName().toString()), new Kind.Chore(args.harness()), model, args.project(), List.of(),
-                    args.title().orElse(firstLine(brief)), runDir, Optional.empty(), new ArrayList<>());
-            return new Launcher.Prepared(new TurnSpec.Chore(review, TurnNo.FIRST, brief, args.maxTime()), List.of(), List.of());
-        }), opts);
     }
 
     public static void preflight(Flags f) throws IOException, InterruptedException {
@@ -320,8 +287,6 @@ public final class Commands {
             var maxTime = args.maxTime().orElse(review.kind().defaultMaxTime());
             var latest = review.latest().n();
             return switch (turnKind) {
-                case SessionArgs.Ask.Turn.Chore c -> new Launcher.Prepared(new TurnSpec.Chore(review, n, Turns.framed(Turns.MessageKind.FOLLOW_UP, id, latest, message), maxTime),
-                        List.of(), List.of());
                 case SessionArgs.Ask.Turn.Agent(var kind, var askedThinking) -> {
                     var dispositions = switch (kind) {
                         case Kind.Review r -> reviewDispositions(h, review, message);
